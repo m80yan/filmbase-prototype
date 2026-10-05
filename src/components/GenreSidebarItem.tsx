@@ -5,7 +5,7 @@ const GENRE_SIDEBAR_HANDLE_HIT_AREA_PX = 32;
 /** 侧栏滚动区为 scrollbar gutter 预留的空间；继承 `.filmbase-scrollbar` 的 8px 配置。 */
 const GENRE_SIDEBAR_SCROLLBAR_GUTTER = 'var(--filmbase-scrollbar-gutter, 8px)';
 const PREFADED_GENRE_ICON_SLUGS = new Set([
-  'adventure', 'comedy', 'fantasy', 'horror', 'lasso', 'music', 'mystery', 'romance', 'sci-fi',
+  'adventure', 'comedy', 'fantasy', 'horror', 'lasso', 'mystery', 'romance', 'sci-fi',
 ]);
 export const GENRE_HOVER_ICON_SLUGS = new Set([
   'adventure', 'comedy', 'fantasy', 'horror', 'lasso', 'mystery', 'romance', 'sci-fi',

@@ -11,6 +11,8 @@ import {
   Download,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
+import { flushSync } from 'react-dom';
+import Confetti from 'react-confetti';
 import { MOCK_MOVIES } from './constants';
 import { Movie, MovieCastDetail } from './types';
 import { getSupabaseClient, signInAnonymously } from './lib/supabaseClient';
@@ -8761,6 +8763,37 @@ function LibraryPosterFrameLoadingGlyph() {
   );
 }
 
+function RatingConfettiBurst({ onComplete, pieces }: { onComplete: () => void; pieces: number; key?: React.Key }) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ width: 0, height: 0 });
+
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    const measure = () => setSize({ width: container.clientWidth, height: container.clientHeight });
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, []);
+
+  return (
+    <div ref={containerRef} className="pointer-events-none absolute inset-0 z-[25] overflow-hidden" aria-hidden data-rating-confetti>
+      {size.width > 0 && size.height > 0 ? (
+        <Confetti
+          width={size.width}
+          height={size.height}
+          numberOfPieces={pieces}
+          recycle={false}
+          tweenDuration={80}
+          gravity={0.2}
+          onConfettiComplete={onComplete}
+        />
+      ) : null}
+    </div>
+  );
+}
+
 interface MovieCardProps {
   movie: Movie;
   /** 在 `filteredMovies` 中的下标，用于海报 `loading` / `fetchPriority`。 */
@@ -9198,7 +9231,7 @@ function SidebarMyRatingFilterRow({
                   size={11}
                   fill="#EB9692"
                   stroke="#EB9692"
-                  style={{ transform: `rotate(${starRotationDeg(`sidebar-${rating}`, i)}deg)`, transformOrigin: 'center' }}
+                  style={{ transform: `rotate(${rating === 5 ? 0 : starRotationDeg(`sidebar-${rating}`, i)}deg)`, transformOrigin: 'center' }}
                   className={isInert ? 'opacity-15' : undefined}
                 />
               ))}
@@ -9232,6 +9265,7 @@ function MovieCard({
 }: MovieCardProps) {
   const posterFetch = libraryPosterFetchProps(posterListIndex);
   const [hoverRating, setHoverRating] = useState<number | null>(null);
+  const [confettiRun, setConfettiRun] = useState(0);
   const titleRef = useRef<HTMLDivElement>(null);
   const castRef = useRef<HTMLDivElement>(null);
   /**
@@ -9579,7 +9613,13 @@ function MovieCard({
           onClick={(e) => {
             e.stopPropagation();
             const newRating = i + 1;
-            onRatingChange(newRating === movie.personalRating ? 0 : newRating);
+            const nextRating = newRating === movie.personalRating ? 0 : newRating;
+            if (nextRating === 5 && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+              flushSync(() => setConfettiRun((run) => run + 1));
+            } else {
+              setConfettiRun(0);
+            }
+            onRatingChange(nextRating);
           }}
           className="cursor-pointer transition-transform hover:scale-110 duration-300 ease-out focus:outline-none"
         >
@@ -9587,8 +9627,8 @@ function MovieCard({
             size={14} 
             fill={i < currentRating ? "#EB9692" : "none"} 
             stroke={i < currentRating ? "#EB9692" : "#D4AF37"}
-            style={{ transform: `rotate(${starRotationDeg(movie.id, i)}deg)`, transformOrigin: 'center' }}
-            className={i < currentRating ? "" : (currentRating === 0 ? "opacity-30" : "opacity-50")} 
+            style={{ transform: `rotate(${currentRating === 5 ? 0 : starRotationDeg(movie.id, i)}deg)`, transformOrigin: 'center' }}
+            className={`transition-transform duration-200 ease-out motion-reduce:transition-none ${i < currentRating ? "" : (currentRating === 0 ? "opacity-30" : "opacity-50")}`}
           />
         </button>
       ))}
@@ -9627,9 +9667,9 @@ function MovieCard({
           setHoverRating(null);
         }}
       >
-        <PersonalStarRatingButtons />
+        {PersonalStarRatingButtons()}
         <div className={`flex h-3 w-full items-center ${rowJustify}`}>
-          <PersonalStarRatingHoverLabel />
+          {PersonalStarRatingHoverLabel()}
         </div>
       </div>
     );
@@ -9651,10 +9691,10 @@ function MovieCard({
         }}
       >
         <div className={`flex h-5 w-full shrink-0 items-center gap-0.5 ${rowJustify}`}>
-          <PersonalStarRatingButtons />
+          {PersonalStarRatingButtons()}
         </div>
         <div className={`flex h-5 w-full min-w-0 shrink-0 items-center ${rowJustify}`}>
-          <PersonalStarRatingHoverLabel />
+          {PersonalStarRatingHoverLabel()}
         </div>
       </div>
     );
@@ -9706,6 +9746,9 @@ function MovieCard({
           dispatchListCastScroll({ type: 'reset' });
         }}
       >
+        {confettiRun > 0 && !isEditing ? (
+          <RatingConfettiBurst key={confettiRun} pieces={160} onComplete={() => setConfettiRun(0)} />
+        ) : null}
         {isEditing && (
           <>
           <div className="absolute inset-y-0 left-0 z-[2] flex w-[60px] items-center justify-center pl-8">
@@ -9951,7 +9994,7 @@ function MovieCard({
         </div>
 
         <div className="flex min-h-0 self-stretch items-start justify-start pr-8 pt-[66px]">
-          <ListStarRating align="start" />
+          {ListStarRating({ align: 'start' })}
         </div>
       </motion.div>
     );
@@ -10165,6 +10208,9 @@ function MovieCard({
             Play Trailer
           </button>
         </div>
+        {confettiRun > 0 && !isEditing ? (
+          <RatingConfettiBurst key={confettiRun} pieces={90} onComplete={() => setConfettiRun(0)} />
+        ) : null}
         {!isEditing && (
           <button
             type="button"
@@ -10274,7 +10320,7 @@ function MovieCard({
           </div>
           
           <div className="flex items-baseline font-medium">
-            <StarRating align="start" />
+            {StarRating({ align: 'start' })}
           </div>
         </div>
       </div>
