@@ -331,7 +331,7 @@ function PosterPreviewInfoPlotBlock({ plot, genres }: { plot: string; genres: st
               >
                 {genreLabels.map((label) => (
                   <span key={`plot-genre-${genreLabelToIconSlug(label)}-${label}`}>
-                    <PosterGenreIconWithTooltip label={label} />
+                    <PosterGenreIconWithTooltip label={label} useHoverAsset />
                   </span>
                 ))}
               </span>
@@ -9129,6 +9129,16 @@ function SidebarYearTimelineFilterRow({
   );
 }
 
+function starRotationDeg(groupKey: string, index: number): number {
+  let hash = 2166136261;
+  for (const char of groupKey) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
+  hash ^= index + 1;
+  hash = Math.imul(hash ^ (hash >>> 16), 0x7feb352d);
+  hash = Math.imul(hash ^ (hash >>> 15), 0x846ca68b);
+  hash ^= hash >>> 16;
+  return (hash >>> 0) % 45 - 22;
+}
+
 /**
  * 侧栏「My Rating」下单条筛选：默认仅星标（N 颗粉星或 Unrated 五颗描边空星）；悬停时星标不隐藏，星排与文案间距同侧栏 Genre 图标与文案（`mr-[10px]`），标签样式与海报星级 hover 一致（不改行高与背景态）。
  * 第一颗星星中心与 Year 时间线节点中心对齐；选中 count 默认对齐 Genre / Year，hover 时移至 section header chevron 轴。
@@ -9178,6 +9188,7 @@ function SidebarMyRatingFilterRow({
                   size={11}
                   fill="none"
                   stroke="#D4AF37"
+                  style={{ transform: `rotate(${starRotationDeg(`sidebar-${rating}`, i)}deg)`, transformOrigin: 'center' }}
                   className={isInert ? 'opacity-15' : 'opacity-30'}
                 />
               ))
@@ -9187,6 +9198,7 @@ function SidebarMyRatingFilterRow({
                   size={11}
                   fill="#EB9692"
                   stroke="#EB9692"
+                  style={{ transform: `rotate(${starRotationDeg(`sidebar-${rating}`, i)}deg)`, transformOrigin: 'center' }}
                   className={isInert ? 'opacity-15' : undefined}
                 />
               ))}
@@ -9575,6 +9587,7 @@ function MovieCard({
             size={14} 
             fill={i < currentRating ? "#EB9692" : "none"} 
             stroke={i < currentRating ? "#EB9692" : "#D4AF37"}
+            style={{ transform: `rotate(${starRotationDeg(movie.id, i)}deg)`, transformOrigin: 'center' }}
             className={i < currentRating ? "" : (currentRating === 0 ? "opacity-30" : "opacity-50")} 
           />
         </button>
