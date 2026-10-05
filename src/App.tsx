@@ -34,7 +34,7 @@ import {
 import { LibraryLoadingStagedCopy } from './components/LibraryLoadingStagedCopy';
 import { LibraryLoadingShowcase } from './components/LibraryLoadingShowcase';
 import { ClearSearchButton } from './components/ClearSearchButton';
-import GenreSidebarItem from './components/GenreSidebarItem';
+import GenreSidebarItem, { GENRE_HOVER_ICON_SLUGS } from './components/GenreSidebarItem';
 import {
   loadGenreSidebarOrder,
   mergeGenreSidebarOrder,
@@ -5859,12 +5859,10 @@ export default function App() {
             className="pointer-events-none sticky top-0 z-20 -mb-6 h-6 w-[203px] bg-[var(--film-sidebar-bg)]"
           />
           <nav className="space-y-2">
-            <motion.div
+            <div
               className={`space-y-2 ease-out ${
                 isMoviesHydrated ? 'pointer-events-auto' : 'pointer-events-none'
               }`}
-              animate={{ opacity: isMoviesHydrated ? 1 : 0.45 }}
-              transition={{ duration: SIDEBAR_FILTER_SECTION_REVEAL_MS / 1000, ease: 'easeOut' }}
             >
             <div>
               <button
@@ -5873,6 +5871,7 @@ export default function App() {
                 disabled={!isMoviesHydrated}
                 tabIndex={isMoviesHydrated ? 0 : -1}
                 aria-disabled={!isMoviesHydrated}
+                style={{ opacity: isMoviesHydrated ? 1 : 0.45, transition: `opacity ${SIDEBAR_FILTER_SECTION_REVEAL_MS}ms ease-out` }}
                 className="sticky top-0 z-30 flex h-6 w-[198px] items-center justify-between pl-2.5 pr-2 text-[12px] font-bold text-white/40 uppercase tracking-wider mb-1.5 group bg-[var(--film-sidebar-bg)] hover:text-white/60 transition-colors disabled:cursor-default"
               >
                 <span>Genre</span>
@@ -5979,6 +5978,7 @@ export default function App() {
                 disabled={!isMoviesHydrated}
                 tabIndex={isMoviesHydrated ? 0 : -1}
                 aria-disabled={!isMoviesHydrated}
+                style={{ opacity: isMoviesHydrated ? 1 : 0.45, transition: `opacity ${SIDEBAR_FILTER_SECTION_REVEAL_MS}ms ease-out` }}
                 className="sticky top-0 z-10 flex h-6 w-[198px] items-center justify-between pl-2.5 pr-2 text-[12px] font-bold text-white/40 uppercase tracking-wider mb-1.5 group bg-[var(--film-sidebar-bg)] hover:text-white/60 transition-colors disabled:cursor-default"
               >
                 <span>Year</span>
@@ -6040,6 +6040,7 @@ export default function App() {
                 disabled={!isMoviesHydrated}
                 tabIndex={isMoviesHydrated ? 0 : -1}
                 aria-disabled={!isMoviesHydrated}
+                style={{ opacity: isMoviesHydrated ? 1 : 0.45, transition: `opacity ${SIDEBAR_FILTER_SECTION_REVEAL_MS}ms ease-out` }}
                 className="sticky top-0 z-10 flex h-6 w-[198px] items-center justify-between pl-2.5 pr-2 text-[12px] font-bold text-white/40 uppercase tracking-wider mb-1.5 group bg-[var(--film-sidebar-bg)] hover:text-white/60 transition-colors disabled:cursor-default"
               >
                 <span>My Rating</span>
@@ -6075,7 +6076,7 @@ export default function App() {
                 </ul>
               </motion.div>
             </div>
-            </motion.div>
+            </div>
           </nav>
         </div>
 
@@ -8666,9 +8667,11 @@ export default function App() {
 function PosterGenreIconWithTooltip({
   label,
   iconSizePx = 20,
+  useHoverAsset = false,
 }: {
   label: string;
   iconSizePx?: number;
+  useHoverAsset?: boolean;
 }) {
   const [tipVisible, setTipVisible] = useState(false);
   const showTimerRef = useRef<ReturnType<typeof window.setTimeout> | null>(null);
@@ -8704,7 +8707,7 @@ function PosterGenreIconWithTooltip({
       onMouseLeave={handleLeave}
     >
       <img draggable={false}
-        src={`/icons/${slug}.svg`}
+        src={`/icons/${slug}${useHoverAsset && GENRE_HOVER_ICON_SLUGS.has(slug) ? '-hover' : ''}.svg`}
         alt=""
         width={iconSizePx}
         height={iconSizePx}
@@ -9822,7 +9825,7 @@ function MovieCard({
               <div className="pointer-events-none absolute inset-0 flex min-w-0 items-center gap-2 opacity-0 transition-opacity duration-150 group-hover:pointer-events-auto group-hover:opacity-100">
                 {uniqueNormalizedGenreLabels(movie.genre).map((gl) => (
                   <React.Fragment key={gl}>
-                    <PosterGenreIconWithTooltip label={gl} />
+                    <PosterGenreIconWithTooltip label={gl} useHoverAsset />
                   </React.Fragment>
                 ))}
               </div>
@@ -10093,7 +10096,7 @@ function MovieCard({
             <div className="mt-[8px] flex min-h-0 flex-wrap items-center gap-2">
               {uniqueNormalizedGenreLabels(movie.genre).map((label) => (
                 <React.Fragment key={label}>
-                  <PosterGenreIconWithTooltip label={label} />
+                  <PosterGenreIconWithTooltip label={label} useHoverAsset />
                 </React.Fragment>
               ))}
             </div>

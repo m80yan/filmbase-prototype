@@ -4,6 +4,12 @@ import React, { useState } from 'react';
 const GENRE_SIDEBAR_HANDLE_HIT_AREA_PX = 32;
 /** 侧栏滚动区为 scrollbar gutter 预留的空间；继承 `.filmbase-scrollbar` 的 8px 配置。 */
 const GENRE_SIDEBAR_SCROLLBAR_GUTTER = 'var(--filmbase-scrollbar-gutter, 8px)';
+const PREFADED_GENRE_ICON_SLUGS = new Set([
+  'adventure', 'comedy', 'fantasy', 'horror', 'lasso', 'music', 'mystery', 'romance', 'sci-fi',
+]);
+export const GENRE_HOVER_ICON_SLUGS = new Set([
+  'adventure', 'comedy', 'fantasy', 'horror', 'lasso', 'mystery', 'romance', 'sci-fi',
+]);
 
 export type GenreSidebarItemProps = {
   label: string;
@@ -30,6 +36,8 @@ export default function GenreSidebarItem({
   isInert,
 }: GenreSidebarItemProps) {
   const [handleHovered, setHandleHovered] = useState(false);
+  const hasHoverIcon = GENRE_HOVER_ICON_SLUGS.has(iconSlug);
+  const isPrefadedIcon = PREFADED_GENRE_ICON_SLUGS.has(iconSlug);
 
   return (
     <div
@@ -55,7 +63,7 @@ export default function GenreSidebarItem({
               : 'font-medium text-white/70 group-hover/genreitem:text-white'
         }`}
       >
-        <span className="mr-[10px] h-[20px] w-[20px] shrink-0">
+        <span className="relative mr-[10px] h-[20px] w-[20px] shrink-0">
           <img
             draggable={false}
             src={`/icons/${iconSlug}.svg`}
@@ -64,14 +72,30 @@ export default function GenreSidebarItem({
             height={20}
             className={`pointer-events-none h-[20px] w-[20px] transition-opacity ${
               isInert
-                ? 'opacity-15'
-                : active
-                  ? 'opacity-100'
-                  : 'opacity-40 group-hover/genreitem:opacity-100'
+                ? isPrefadedIcon ? 'opacity-[0.375]' : 'opacity-15'
+                : hasHoverIcon
+                  ? active ? 'opacity-0' : 'opacity-100 group-hover/genreitem:opacity-0'
+                  : active || isPrefadedIcon
+                    ? 'opacity-100'
+                    : 'opacity-40 group-hover/genreitem:opacity-100'
             }`}
             decoding="async"
             aria-hidden
           />
+          {hasHoverIcon && !isInert ? (
+            <img
+              draggable={false}
+              src={`/icons/${iconSlug}-hover.svg`}
+              alt=""
+              width={20}
+              height={20}
+              className={`pointer-events-none absolute inset-0 h-[20px] w-[20px] transition-opacity ${
+                active ? 'opacity-100' : 'opacity-0 group-hover/genreitem:opacity-100'
+              }`}
+              decoding="async"
+              aria-hidden
+            />
+          ) : null}
         </span>
         <span className="min-w-0 flex-1 truncate">{label}</span>
         {active && count !== undefined ? <span className="ml-1.5 mr-[-5px] shrink-0">{count}</span> : null}
