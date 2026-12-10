@@ -226,7 +226,8 @@ function rowToMovieBase(row: LibraryMovieRow): Movie {
   };
 }
 
-const LIBRARY_MOVIE_SELECT_COLUMNS = [
+/** 网格 / 列表实际渲染的列。详情列不在这里。 */
+export const LIBRARY_LIST_COLUMN_NAMES = [
   'movie_id',
   'title',
   'year',
@@ -245,6 +246,10 @@ const LIBRARY_MOVIE_SELECT_COLUMNS = [
   'is_favorite',
   'badge',
   'content_rating',
+] as const;
+
+/** 打开详情时才读取的列。 */
+export const LIBRARY_DETAIL_COLUMN_NAMES = [
   'plot',
   'writer',
   'tagline',
@@ -254,6 +259,13 @@ const LIBRARY_MOVIE_SELECT_COLUMNS = [
   'production_companies',
   'box_office',
   'cast_details',
+] as const;
+
+const LIBRARY_LIST_SELECT_COLUMNS = LIBRARY_LIST_COLUMN_NAMES.join(',');
+
+const LIBRARY_MOVIE_SELECT_COLUMNS = [
+  ...LIBRARY_LIST_COLUMN_NAMES,
+  ...LIBRARY_DETAIL_COLUMN_NAMES,
 ].join(',');
 
 /**
@@ -263,14 +275,18 @@ async function hydrateMoviesFromLibraryRows(
   supabase: SupabaseClient,
   rows: LibraryMovieRow[],
   onProgress?: (completed: number, total: number) => void,
+  options?: { signPosters?: boolean },
 ): Promise<Movie[]> {
-  const storagePaths = Array.from(
-    new Set(
-      rows
-        .map((row) => row.poster_storage_path)
-        .filter((path): path is string => Boolean(path)),
-    ),
-  );
+  const signPosters = options?.signPosters !== false;
+  const storagePaths = signPosters
+    ? Array.from(
+        new Set(
+          rows
+            .map((row) => row.poster_storage_path)
+            .filter((path): path is string => Boolean(path)),
+        ),
+      )
+    : [];
   const signedUrlByPath = new Map<string, string>();
 
   if (storagePaths.length > 0) {
@@ -290,6 +306,13 @@ async function hydrateMoviesFromLibraryRows(
       const signedUrl = signedUrlByPath.get(row.poster_storage_path);
       if (signedUrl) {
         movie.posterUrl = posterUrlForUIFromSignedUrl(signedUrl);
+      } else if (!signPosters) {
+        const external = row.poster_url?.trim() ?? '';
+        const durable =
+          external.startsWith('http') &&
+          !external.includes('/storage/v1/object/sign/') &&
+          !external.includes('picsum.photos');
+        movie.posterUrl = durable ? external : '';
       }
     } else if (row.poster_url?.trim()) {
       movie.posterUrl = row.poster_url.trim();
@@ -309,7 +332,7 @@ async function hydrateMoviesFromLibraryRows(
 }
 
 /**
- * 从 Supabase 读取公共 demo 片单，并把 Storage 海报回填为 signed URL。
+ * 从 Supabase 读取公共片单的列表列。Storage 海报等到卡片进入视口再签名。
  */
 export async function loadPublicMovies(
   supabase: SupabaseClient,
@@ -317,13 +340,51 @@ export async function loadPublicMovies(
 ): Promise<Movie[]> {
   const { data, error } = await supabase
     .from(PUBLIC_MOVIES_TABLE)
-    .select(LIBRARY_MOVIE_SELECT_COLUMNS);
+    .select(LIBRARY_LIST_SELECT_COLUMNS);
 
   if (error) throw error;
 
   const rows = (data ?? []) as unknown as LibraryMovieRow[];
   onProgress?.(0, rows.length);
-  return hydrateMoviesFromLibraryRows(supabase, rows, onProgress);
+  return hydrateMoviesFromLibraryRows(supabase, rows, onProgress, { signPosters: false });
+}
+
+/**
+ * 打开详情时补齐剧情、主创和卡司。海报签名不在这里做。
+ *
+ * @param supabase Supabase 客户端
+ * @param movieId 公共片单主键
+ */
+export async function loadPublicMovieDetails(
+  supabase: SupabaseClient,
+  movieId: string,
+): Promise<Partial<Movie> | null> {
+  const { data, error } = await supabase
+    .from(PUBLIC_MOVIES_TABLE)
+    .select(['movie_id', ...LIBRARY_DETAIL_COLUMN_NAMES].join(','))
+    .eq('movie_id', movieId)
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) return null;
+  const row = data as unknown as LibraryMovieRow;
+  const castMembers = row.cast_members ?? [];
+  let castDetails = parseCastDetailsField(row.cast_details);
+  if (castDetails.length === 0 && castMembers.length > 0) {
+    castDetails = castMembers
+      .filter((name): name is string => typeof name === 'string' && name.trim().length > 0)
+      .map((name) => ({ name: name.trim(), character: '' }));
+  }
+  return {
+    plot: row.plot ?? '',
+    writer: row.writer ?? '',
+    tagline: row.tagline ?? '',
+    releaseDate: row.release_date ?? '',
+    countryOfOrigin: row.country_of_origin ?? '',
+    alsoKnownAs: parseStringArrayField(row.also_known_as),
+    productionCompanies: parseStringArrayField(row.production_companies),
+    boxOffice: row.box_office ?? '',
+    castDetails,
+  };
 }
 
 /**

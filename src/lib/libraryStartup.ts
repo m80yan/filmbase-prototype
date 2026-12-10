@@ -1,0 +1,137 @@
+import type { Movie } from '../types';
+
+/** 首屏在共享库尚未返回时，允许阻塞的上限。 */
+export const LIBRARY_STARTUP_BLOCK_BUDGET_MS = 800;
+
+const CACHE_KEY = 'filmbase_public_library_cache_v1';
+
+/** 详情字段不进首屏缓存，避免把 plot / cast 重新写回首屏载荷。 */
+const DETAIL_CACHE_KEYS = [
+  'plot',
+  'writer',
+  'tagline',
+  'releaseDate',
+  'countryOfOrigin',
+  'alsoKnownAs',
+  'productionCompanies',
+  'boxOffice',
+  'castDetails',
+] as const;
+
+export type StartupLibrarySource = 'live' | 'cache' | 'seed';
+
+/**
+ * 首屏该显示哪一份片单。
+ * 共享库未返回时立刻用缓存或 seed，超过预算仍未返回则给出诚实说明。
+ *
+ * @param input 已经过的时间、预算、实时结果、缓存和 seed
+ */
+export function decideStartupView(input: {
+  elapsedMs: number;
+  budgetMs: number;
+  liveMovies: Movie[] | null;
+  cachedMovies: Movie[] | null;
+  seedMovies: Movie[];
+}): { movies: Movie[]; notice: string | null; source: StartupLibrarySource } {
+  if (input.liveMovies && input.liveMovies.length > 0) {
+    return { movies: input.liveMovies, notice: null, source: 'live' };
+  }
+
+  const cached = input.cachedMovies && input.cachedMovies.length > 0 ? input.cachedMovies : null;
+  const movies = cached ?? input.seedMovies;
+  const source: StartupLibrarySource = cached ? 'cache' : 'seed';
+
+  if (input.liveMovies && input.liveMovies.length === 0) {
+    return {
+      movies,
+      notice: 'Shared library is empty. Showing local films.',
+      source,
+    };
+  }
+
+  if (input.elapsedMs >= input.budgetMs) {
+    return {
+      movies,
+      notice: cached
+        ? 'Shared library is slow. Showing the saved copy.'
+        : 'Shared library is slow. Showing local films.',
+      source,
+    };
+  }
+
+  return {
+    movies,
+    notice: cached
+      ? 'Showing saved library while the shared library refreshes.'
+      : 'Showing local films until the shared library responds.',
+    source,
+  };
+}
+
+/**
+ * 签名 URL 会过期，不能当作下次启动的海报地址。
+ *
+ * @param url 当前海报地址
+ */
+export function isDurablePosterUrl(url: string | undefined): boolean {
+  const trimmed = url?.trim() ?? '';
+  if (!trimmed.startsWith('http')) return false;
+  if (trimmed.includes('/storage/v1/object/sign/')) return false;
+  if (trimmed.includes('picsum.photos')) return false;
+  return true;
+}
+
+/**
+ * 写入本地缓存前去掉详情字段和会过期的签名海报。
+ *
+ * @param movies 已排序的公共片单
+ */
+export function moviesForStartupCache(movies: Movie[]): Movie[] {
+  return movies.map((movie) => {
+    const next: Movie = {
+      ...movie,
+      posterUrl: isDurablePosterUrl(movie.posterUrl) ? movie.posterUrl : '',
+    };
+    for (const key of DETAIL_CACHE_KEYS) {
+      delete next[key];
+    }
+    return next;
+  });
+}
+
+/**
+ * 读取上次成功拉到的公共片单。损坏数据当作没有缓存。
+ */
+export function readCachedPublicLibrary(): Movie[] | null {
+  if (typeof localStorage === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed) || parsed.length === 0) return null;
+    const movies = parsed.filter(
+      (item): item is Movie =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        typeof (item as Movie).id === 'string' &&
+        typeof (item as Movie).title === 'string',
+    );
+    return movies.length > 0 ? movies : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 保存首屏片单缓存。写入失败不影响当前画面。
+ *
+ * @param movies 本次成功拉到的公共片单
+ */
+export function writeCachedPublicLibrary(movies: Movie[]): void {
+  if (typeof localStorage === 'undefined' || movies.length === 0) return;
+  try {
+    localStorage.setItem(CACHE_KEY, JSON.stringify(moviesForStartupCache(movies)));
+  } catch {
+    /* 配额不足时继续使用内存中的片单 */
+  }
+}

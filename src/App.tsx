@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef, useEffect, useLayoutEffect, useReducer, useCallback } from 'react';
+import React, { useState, useMemo, useRef, useEffect, useLayoutEffect, useReducer, useCallback, lazy, Suspense } from 'react';
 import { 
   ChevronRight,
   Star, 
@@ -19,10 +19,11 @@ import { getSupabaseClient, signInAnonymously } from './lib/supabaseClient';
 import { invokeGenerateFilmDna } from './lib/generateFilmDna';
 import { loadFilmDnaGraph, saveFilmDnaGraph } from './lib/filmDnaGraphStore';
 import { hydrateFilmDnaTreePosters, normalizeFilmTitleKey } from './lib/filmDnaPosterHydration';
-import FilmDnaPanel from './components/FilmDnaOverlay';
+const FilmDnaPanel = lazy(() => import('./components/FilmDnaOverlay'));
 import type { FilmDnaNode, FilmDnaTree } from './types/filmDna';
 import {
   deletePublicMovie,
+  loadPublicMovieDetails,
   loadPublicMovies,
   migrateLocalStorageOnce,
   migrateSavedMoviesToPublic,
@@ -33,6 +34,12 @@ import {
   uploadPublicPosterFileAndSign,
   upsertPublicMovie,
 } from './lib/filmbaseSupabase';
+import {
+  decideStartupView,
+  LIBRARY_STARTUP_BLOCK_BUDGET_MS,
+  readCachedPublicLibrary,
+  writeCachedPublicLibrary,
+} from './lib/libraryStartup';
 import { LibraryLoadingStagedCopy } from './components/LibraryLoadingStagedCopy';
 import { LibraryLoadingShowcase } from './components/LibraryLoadingShowcase';
 import { ClearSearchButton } from './components/ClearSearchButton';
@@ -42,6 +49,41 @@ import {
   mergeGenreSidebarOrder,
   saveGenreSidebarOrder,
 } from './lib/genreSidebarOrder';
+
+/**
+ * 共享库不可用时显示的本地片单。去掉三部不在当前演示库里的 seed。
+ */
+function seedLibraryMovies(): Movie[] {
+  return MOCK_MOVIES.filter(
+    (movie) => !['Avatar', 'Blade Runner 2049', 'Dune: Part One'].includes(movie.title),
+  );
+}
+
+/**
+ * 列表刷新不含详情列时，保留已经加载过的剧情和卡司。
+ *
+ * @param previous 当前影片
+ * @param incoming 新的列表行
+ */
+function mergeMovieDetails(previous: Movie, incoming: Movie): Movie {
+  const keepText = (incomingValue: string | undefined, previousValue: string | undefined) =>
+    incomingValue && incomingValue.trim() ? incomingValue : previousValue;
+  return {
+    ...incoming,
+    plot: keepText(incoming.plot, previous.plot),
+    writer: keepText(incoming.writer, previous.writer),
+    tagline: keepText(incoming.tagline, previous.tagline),
+    releaseDate: keepText(incoming.releaseDate, previous.releaseDate),
+    countryOfOrigin: keepText(incoming.countryOfOrigin, previous.countryOfOrigin),
+    boxOffice: keepText(incoming.boxOffice, previous.boxOffice),
+    alsoKnownAs: incoming.alsoKnownAs?.length ? incoming.alsoKnownAs : previous.alsoKnownAs,
+    productionCompanies: incoming.productionCompanies?.length
+      ? incoming.productionCompanies
+      : previous.productionCompanies,
+    castDetails: incoming.castDetails?.length ? incoming.castDetails : previous.castDetails,
+    posterUrl: incoming.posterUrl?.trim() ? incoming.posterUrl : previous.posterUrl,
+  };
+}
 
 /**
  * `search-movies` Edge Function 返回的单条命中（展示建议时仅保留 `imdbId` 非空的项）。
@@ -1830,7 +1872,13 @@ export default function App() {
     originY: number;
   } | null>(null);
   const [movies, setMovies] = useState<Movie[]>(() => {
-    return MOCK_MOVIES.filter(m => !['Avatar', 'Blade Runner 2049', 'Dune: Part One'].includes(m.title));
+    return decideStartupView({
+      elapsedMs: 0,
+      budgetMs: LIBRARY_STARTUP_BLOCK_BUDGET_MS,
+      liveMovies: null,
+      cachedMovies: readCachedPublicLibrary(),
+      seedMovies: seedLibraryMovies(),
+    }).movies;
   });
   /** 供 Add Movie 去重等逻辑读取最新 `movies`，避免闭包陈旧。 */
   const moviesRef = useRef<Movie[]>(movies);
@@ -1839,6 +1887,7 @@ export default function App() {
   const supabaseRef = useRef<ReturnType<typeof getSupabaseClient> | null>(null);
   const supabaseUidRef = useRef<string | null>(null);
   const hasHydratedRef = useRef(false);
+  const detailsRequestedRef = useRef(new Set<string>());
 
   /**
    * Storage 海报 signed URL 可能过期（1h TTL）；筛选/懒加载可能在过期后才触发请求。
@@ -1901,7 +1950,18 @@ export default function App() {
   const [previewLayoutTick, setPreviewLayoutTick] = useState(0);
   /** 海报预览 Fit↔最大刻度 滑块：按下/拖动中为 true（禁用时不用 pressed 图）。 */
   const [isPreviewZoomSliderPressed, setIsPreviewZoomSliderPressed] = useState(false);
-  const [isMoviesHydrated, setIsMoviesHydrated] = useState(false);
+  const [isMoviesHydrated, setIsMoviesHydrated] = useState(true);
+  /** 共享库尚未返回时的诚实状态；实时数据到达后清空。 */
+  const [posterSignEpoch, setPosterSignEpoch] = useState(0);
+  const [libraryStartupNotice, setLibraryStartupNotice] = useState<string | null>(() =>
+    decideStartupView({
+      elapsedMs: 0,
+      budgetMs: LIBRARY_STARTUP_BLOCK_BUDGET_MS,
+      liveMovies: null,
+      cachedMovies: readCachedPublicLibrary(),
+      seedMovies: seedLibraryMovies(),
+    }).notice,
+  );
   const [libraryHydratedMovieCount, setLibraryHydratedMovieCount] = useState(0);
   const libraryLoadingAudioRef = useRef<HTMLAudioElement | null>(null);
   const startLibraryLoadingSound = useCallback(() => {
@@ -2600,64 +2660,68 @@ export default function App() {
     if (hasHydratedRef.current) return;
     hasHydratedRef.current = true;
     const libraryLoadStartedAt = performance.now();
-
     let unsubscribeRealtime: (() => void) | null = null;
+    let liveApplied = false;
+
+    const showBudgetFallback = () => {
+      if (liveApplied) return;
+      const decision = decideStartupView({
+        elapsedMs: LIBRARY_STARTUP_BLOCK_BUDGET_MS,
+        budgetMs: LIBRARY_STARTUP_BLOCK_BUDGET_MS,
+        liveMovies: null,
+        cachedMovies: readCachedPublicLibrary(),
+        seedMovies: seedLibraryMovies(),
+      });
+      setLibraryStartupNotice(decision.notice);
+    };
+    window.setTimeout(showBudgetFallback, LIBRARY_STARTUP_BLOCK_BUDGET_MS);
 
     void (async () => {
       const supabase = getSupabaseClient();
       supabaseRef.current = supabase;
+      setPosterSignEpoch((epoch) => epoch + 1);
 
       const uid = await signInAnonymously(supabase);
       supabaseUidRef.current = uid;
 
       /**
-       * 兼容历史路径：先把 localStorage(filmbase_movies) 落到 saved 表，
-       * 再把当前用户的 saved → public 安全合并迁移；二者都按 uid 维度幂等。
+       * 历史迁移按 uid 幂等，不挡首屏。失败只记日志。
        */
-      try {
-        await migrateLocalStorageOnce(supabase, uid);
-      } catch (err) {
+      void migrateLocalStorageOnce(supabase, uid).catch((err) => {
         console.warn('localStorage → saved migration failed:', err);
-      }
-      try {
-        await migrateSavedMoviesToPublic(supabase, uid);
-      } catch (err) {
+      });
+      void migrateSavedMoviesToPublic(supabase, uid).catch((err) => {
         console.warn('saved → public migration failed:', err);
-      }
+      });
 
-      /** 仅以共享公共片单作为可见库；失败或为空时回退到本地 seed。 */
-      const seedFallback = MOCK_MOVIES.filter(
-        (m) => !['Avatar', 'Blade Runner 2049', 'Dune: Part One'].includes(m.title)
-      );
-
-      let publicMovies: Movie[] = [];
-      let publicLoadFailed = false;
-      try {
-        publicMovies = await loadPublicMovies(supabase, (completed) => {
-          setLibraryHydratedMovieCount(completed);
-        });
-      } catch (err) {
-        console.error('loadPublicMovies failed:', err);
-        publicLoadFailed = true;
+      const publicMovies = await loadPublicMovies(supabase, (completed) => {
+        setLibraryHydratedMovieCount(completed);
+      });
+      const decision = decideStartupView({
+        elapsedMs: performance.now() - libraryLoadStartedAt,
+        budgetMs: LIBRARY_STARTUP_BLOCK_BUDGET_MS,
+        liveMovies: publicMovies,
+        cachedMovies: readCachedPublicLibrary(),
+        seedMovies: seedLibraryMovies(),
+      });
+      if (decision.source === 'live') {
+        liveApplied = true;
+        const sorted = sortMoviesForInitialDisplay(publicMovies);
+        setMovies(sorted);
+        writeCachedPublicLibrary(sorted);
+        setLibraryStartupNotice(null);
+      } else {
+        setLibraryStartupNotice(decision.notice);
         setLibraryActionError('Could not load shared library; showing local fallback.');
       }
-
-      const usePublic = !publicLoadFailed && publicMovies.length > 0;
-      const initial = usePublic
-        ? sortMoviesForInitialDisplay(publicMovies)
-        : seedFallback;
-
-      setMovies(initial);
-      setIsMoviesHydrated(true);
       console.info(
-        `[Library] Loaded ${initial.length} movies in ${(
+        `[Library] Loaded ${decision.movies.length} movies in ${(
           performance.now() - libraryLoadStartedAt
-        ).toFixed(0)} ms${usePublic ? '' : ' (local fallback)'}.`,
+        ).toFixed(0)} ms${decision.source === 'live' ? '' : ' (local fallback)'}.`,
       );
 
       /**
-       * 订阅公共表行变更，让其它用户的新增 / 海报 / 预告片更新对当前会话即时可见。
-       * 失败不阻塞 UI（订阅本身被 try/catch 包住）。
+       * 订阅公共表行变更。列表载荷不含详情字段，合并时保留已经打开过的详情。
        */
       unsubscribeRealtime = subscribeToPublicMovies(supabase, {
         onUpsert: (movie) => {
@@ -2665,7 +2729,7 @@ export default function App() {
             const idx = prev.findIndex((m) => m.id === movie.id);
             if (idx >= 0) {
               const next = prev.slice();
-              next[idx] = movie;
+              next[idx] = mergeMovieDetails(prev[idx], movie);
               return next;
             }
             return [movie, ...prev];
@@ -2680,8 +2744,18 @@ export default function App() {
       });
     })().catch((err) => {
       console.error('Failed to initialize Supabase:', err);
+      const decision = decideStartupView({
+        elapsedMs: LIBRARY_STARTUP_BLOCK_BUDGET_MS,
+        budgetMs: LIBRARY_STARTUP_BLOCK_BUDGET_MS,
+        liveMovies: null,
+        cachedMovies: readCachedPublicLibrary(),
+        seedMovies: seedLibraryMovies(),
+      });
+      setMovies(decision.movies);
+      setLibraryStartupNotice(
+        'Could not connect to shared library. Showing local films.',
+      );
       setLibraryActionError('Could not connect to shared library.');
-      setIsMoviesHydrated(true);
       console.info(
         `[Library] Initialization stopped after ${(
           performance.now() - libraryLoadStartedAt
@@ -3561,6 +3635,21 @@ export default function App() {
       setPreviewPan({ x: 0, y: 0 });
     }
     setIsPosterPreviewOpen(true);
+    const supabase = supabaseRef.current;
+    if (supabase && !detailsRequestedRef.current.has(movie.id)) {
+      detailsRequestedRef.current.add(movie.id);
+      void loadPublicMovieDetails(supabase, movie.id)
+        .then((details) => {
+          if (!details) return;
+          setMovies((prev) => prev.map((item) => (item.id === movie.id ? { ...item, ...details } : item)));
+          setPosterPreviewMovie((prev) => (prev?.id === movie.id ? { ...prev, ...details } : prev));
+          setSelectedMovie((prev) => (prev?.id === movie.id ? { ...prev, ...details } : prev));
+        })
+        .catch((err) => {
+          detailsRequestedRef.current.delete(movie.id);
+          console.warn('movie details failed:', err);
+        });
+    }
   };
 
   const finishPosterPreviewEnter = useCallback(() => {
@@ -5653,6 +5742,17 @@ export default function App() {
 
         {/* 共享公共片单写操作错误：固定在顶部居中、自动消失，不影响列表/详情布局 */}
         <AnimatePresence>
+          {libraryStartupNotice && !libraryActionError ? (
+            <div
+              className="pointer-events-none absolute left-1/2 top-3 z-[300] -translate-x-1/2"
+              role="status"
+              aria-live="polite"
+            >
+              <div className="pointer-events-auto rounded-md border border-white/15 bg-black/80 px-3 py-1.5 text-[12px] font-medium text-white/80 shadow-[0_8px_24px_rgba(0,0,0,0.45)]">
+                {libraryStartupNotice}
+              </div>
+            </div>
+          ) : null}
           {libraryActionError ? (
             <motion.div
               key="library-action-error-toast"
@@ -7254,6 +7354,7 @@ export default function App() {
                     openPosterPreviewFromElement(movie, el, enableSourceHero)
                   }
                   onRefreshPosterSignedUrl={refreshPosterSignedUrlOnce}
+                  posterSignEpoch={posterSignEpoch}
                 />
               ))}
             </motion.div>
@@ -7344,6 +7445,7 @@ export default function App() {
                     openPosterPreviewFromElement(movie, el, enableSourceHero)
                   }
                   onRefreshPosterSignedUrl={refreshPosterSignedUrlOnce}
+                  posterSignEpoch={posterSignEpoch}
                 />
               ))}
             </motion.div>
@@ -7879,6 +7981,7 @@ export default function App() {
                       onClick={(e) => e.stopPropagation()}
                       onWheel={(e) => e.stopPropagation()}
                     >
+                      <Suspense fallback={null}>
                       <FilmDnaPanel
                         status={
                           filmDnaStatus === 'idle' ? 'loading' : filmDnaStatus
@@ -7912,6 +8015,7 @@ export default function App() {
                         centerNodeRef={dnaCenterNodeRef}
                         exitHeroActive={!!dnaExitHeroGeometry}
                       />
+                      </Suspense>
                     </div>
                   ) : isInfoMode ? (
                     <div
@@ -8820,6 +8924,8 @@ interface MovieCardProps {
    * 返回新的 URL 表示可重试；返回 null 表示无法刷新或已重试过一次（避免无限循环）。
    */
   onRefreshPosterSignedUrl?: (movieId: string, storagePath: string) => Promise<string | null>;
+  /** Supabase 客户端就绪后递增，让视口内海报重新尝试签名。 */
+  posterSignEpoch?: number;
   /** 片库根节点注册（网格卡片 / 列表行），用于新增后滚动定位。 */
   registerLibraryItemEl?: (el: HTMLElement | null) => void;
   key?: React.Key;
@@ -9261,6 +9367,7 @@ function MovieCard({
   isPreviewEnterSourceActive,
   onOpenPosterPreview,
   onRefreshPosterSignedUrl,
+  posterSignEpoch,
   registerLibraryItemEl,
 }: MovieCardProps) {
   const posterFetch = libraryPosterFetchProps(posterListIndex);
@@ -9326,6 +9433,27 @@ function MovieCard({
     setPosterFailed(false);
     posterResignRequestedRef.current = false;
   }, [movie.id, movie.posterUrl]);
+
+  /** 只给进入视口的 Storage 海报签名，首屏不再为整库批量签名。 */
+  useEffect(() => {
+    const storagePath = movie.posterStoragePath?.trim();
+    if (!storagePath || movie.posterUrl.trim() || !onRefreshPosterSignedUrl) return;
+    const el = libraryItemRootElRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      void onRefreshPosterSignedUrl(movie.id, storagePath);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        observer.disconnect();
+        void onRefreshPosterSignedUrl(movie.id, storagePath);
+      },
+      { rootMargin: '240px' },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [movie.id, movie.posterStoragePath, movie.posterUrl, onRefreshPosterSignedUrl, posterSignEpoch]);
 
   React.useEffect(() => {
     let overflowRafId: number | null = null;
