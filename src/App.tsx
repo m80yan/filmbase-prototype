@@ -42,6 +42,9 @@ import {
   mergeGenreSidebarOrder,
   saveGenreSidebarOrder,
 } from './lib/genreSidebarOrder';
+import { usePosterGlowSettings } from './lib/posterGlow/usePosterGlowSettings';
+import { PosterGlowEditorPanel } from './lib/posterGlow/PosterGlowEditorPanel';
+import { PosterGlowBackLayer } from './lib/posterGlow/PosterGlowBackLayer';
 
 /**
  * `search-movies` Edge Function 返回的单条命中（展示建议时仅保留 `imdbId` 非空的项）。
@@ -1889,6 +1892,15 @@ export default function App() {
   const [hoveredYearIndex, setHoveredYearIndex] = useState<number | null>(null);
   const [isRecentlyAddedFilter, setIsRecentlyAddedFilter] = useState(false);
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
+  const {
+    settings: posterGlowSettings,
+    cssVars: posterGlowCssVars,
+    setNumeric: setPosterGlowNumeric,
+    updateField: updatePosterGlowField,
+    reset: resetPosterGlowSettings,
+  } = usePosterGlowSettings();
+  const [isPosterGlowEditorOpen, setIsPosterGlowEditorOpen] = useState(false);
+  const [isPosterGlowMobileLayout, setIsPosterGlowMobileLayout] = useState(false);
   const [posterSize, setPosterSize] = useState(GRID_POSTER_SIZE_MIN_PX);
   const [posterSizeLevels, setPosterSizeLevels] = useState<number[]>(() => [
     ...GRID_POSTER_SIZE_FALLBACK_LEVELS,
@@ -5145,6 +5157,9 @@ export default function App() {
    * List View：表头固定在滚动区外，仅行列表使用 `filmbase-scrollbar`（Grid / 加载态仍用外层滚动）。
    */
   const isListViewRowsScrollSplit = viewMode === 'list' && isMoviesHydrated;
+  const posterGlowLayersEnabled =
+    posterGlowSettings.enabled &&
+    (posterGlowSettings.intensity > 0 || posterGlowSettings.hoverIntensity > 0);
   const posterSizeLevelIndex = nearestPosterSizeLevelIndex(posterSizeLevels, posterSize);
   const posterSizeSliderSegmentCount = Math.max(1, posterSizeLevels.length - 1);
   const posterSizeSliderSegmentWidthPx =
@@ -5287,6 +5302,14 @@ export default function App() {
   );
 
   useEffect(() => () => listScrollbarDragCleanupRef.current?.(), []);
+
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 767px)');
+    const sync = () => setIsPosterGlowMobileLayout(media.matches);
+    sync();
+    media.addEventListener('change', sync);
+    return () => media.removeEventListener('change', sync);
+  }, []);
 
   useLayoutEffect(() => {
     if (!isListViewRowsScrollSplit) return;
@@ -5630,7 +5653,11 @@ export default function App() {
       >
       {/* Viewport: Acts as the desktop background */}
       {/* The macOS Window Container */}
-      <div className="macos-window w-full h-full bg-[#050505] text-[#E0E0E0] flex flex-col relative selection:bg-[#FFD700] selection:text-[#050505]">
+      <div
+        className="filmbase-poster-glow-root macos-window w-full h-full bg-[#050505] text-[#E0E0E0] flex flex-col relative selection:bg-[#FFD700] selection:text-[#050505]"
+        style={posterGlowCssVars}
+        data-glow-preview={posterGlowSettings.interactionPreview}
+      >
         {canDragFilmbaseChrome ? (
           <div
             className="filmbase-window-drag-handle absolute inset-x-0 top-0 z-[190] h-11 cursor-default touch-none select-none bg-transparent"
@@ -6821,6 +6848,46 @@ export default function App() {
                 );
               })() : (
                 <>
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setIsPosterGlowEditorOpen((open) => !open)}
+                      disabled={isLibraryToolbarLocked}
+                      aria-expanded={isPosterGlowEditorOpen}
+                      aria-label="Poster glow settings"
+                      title={mainLibraryToolbarLockReason ?? 'Poster glow'}
+                      className={`group/glowset relative rounded-md p-1.5 transition-colors disabled:cursor-not-allowed disabled:opacity-100 ${
+                        isLibraryToolbarLocked
+                          ? 'text-white/25'
+                          : isPosterGlowEditorOpen
+                            ? 'bg-white/10 text-white'
+                            : 'text-white/40 hover:bg-white/5 hover:text-white'
+                      }`}
+                    >
+                      <Settings
+                        size={20}
+                        strokeWidth={1.75}
+                        className={
+                          isLibraryToolbarLocked
+                            ? 'opacity-15'
+                            : isPosterGlowEditorOpen
+                              ? 'opacity-100'
+                              : 'opacity-40 group-hover/glowset:opacity-100'
+                        }
+                        aria-hidden
+                      />
+                    </button>
+                    {isPosterGlowEditorOpen && !isPosterGlowMobileLayout ? (
+                      <PosterGlowEditorPanel
+                        layout="desktop"
+                        settings={posterGlowSettings}
+                        setNumeric={setPosterGlowNumeric}
+                        updateField={updatePosterGlowField}
+                        onReset={resetPosterGlowSettings}
+                        onClose={() => setIsPosterGlowEditorOpen(false)}
+                      />
+                    ) : null}
+                  </div>
                   <button
                     type="button"
                     onClick={() => setIsEditing(!isEditing)}
@@ -6968,6 +7035,7 @@ export default function App() {
         >
           <div
             ref={!isListViewRowsScrollSplit ? mainLibraryScrollRef : undefined}
+            data-poster-glow-scroll-probe={!isListViewRowsScrollSplit ? 'true' : undefined}
             inert={isBackgroundInert ? true : undefined}
             className={`${
               isListViewRowsScrollSplit
@@ -7214,6 +7282,7 @@ export default function App() {
               ) : null}
               <div
                 ref={mainLibraryScrollRef}
+                data-poster-glow-scroll-probe={isListViewRowsScrollSplit ? 'true' : undefined}
                 onScroll={(event) => syncListScrollbarMetrics(event.currentTarget)}
                 className={`filmbase-scrollbar filmbase-list-scrollbar-native-hidden filmbase-list-view-rows-scroll min-h-0 flex-1 overflow-x-hidden pb-8 [scrollbar-gutter:stable] ${isMainLibraryScrollOverflowLocked ? 'overflow-hidden' : 'overflow-y-auto'}`}
                 style={
@@ -7254,6 +7323,11 @@ export default function App() {
                     openPosterPreviewFromElement(movie, el, enableSourceHero)
                   }
                   onRefreshPosterSignedUrl={refreshPosterSignedUrlOnce}
+                  posterGlowEnabled={posterGlowLayersEnabled}
+                  posterGlowEnhanced={
+                    activePreviewSourceKey === movie.id ||
+                    (selectedMovie?.id === movie.id && modalMode !== null)
+                  }
                 />
               ))}
             </motion.div>
@@ -7344,6 +7418,11 @@ export default function App() {
                     openPosterPreviewFromElement(movie, el, enableSourceHero)
                   }
                   onRefreshPosterSignedUrl={refreshPosterSignedUrlOnce}
+                  posterGlowEnabled={posterGlowLayersEnabled}
+                  posterGlowEnhanced={
+                    activePreviewSourceKey === movie.id ||
+                    (selectedMovie?.id === movie.id && modalMode !== null)
+                  }
                 />
               ))}
             </motion.div>
@@ -8645,6 +8724,16 @@ export default function App() {
         )}
       </AnimatePresence>
         </div>
+      {isPosterGlowEditorOpen && isPosterGlowMobileLayout ? (
+        <PosterGlowEditorPanel
+          layout="mobile"
+          settings={posterGlowSettings}
+          setNumeric={setPosterGlowNumeric}
+          updateField={updatePosterGlowField}
+          onReset={resetPosterGlowSettings}
+          onClose={() => setIsPosterGlowEditorOpen(false)}
+        />
+      ) : null}
       </div>
       {/* 内凹半透明白描边：叠在内容上，不参与命中 */}
       {showFilmbaseInnerWindowStroke ? (
@@ -8822,6 +8911,10 @@ interface MovieCardProps {
   onRefreshPosterSignedUrl?: (movieId: string, storagePath: string) => Promise<string | null>;
   /** 片库根节点注册（网格卡片 / 列表行），用于新增后滚动定位。 */
   registerLibraryItemEl?: (el: HTMLElement | null) => void;
+  /** 是否渲染后层发光（视口可见 + 用户开启）。 */
+  posterGlowEnabled?: boolean;
+  /** hover/focus 以外的增强态（预览进入源、当前选中影片等）。 */
+  posterGlowEnhanced?: boolean;
   key?: React.Key;
 }
 
@@ -9262,6 +9355,8 @@ function MovieCard({
   onOpenPosterPreview,
   onRefreshPosterSignedUrl,
   registerLibraryItemEl,
+  posterGlowEnabled = false,
+  posterGlowEnhanced = false,
 }: MovieCardProps) {
   const posterFetch = libraryPosterFetchProps(posterListIndex);
   const [hoverRating, setHoverRating] = useState<number | null>(null);
@@ -9777,9 +9872,12 @@ function MovieCard({
         <div className="flex shrink-0 self-stretch items-center justify-center overflow-visible pl-8">
           <div
             ref={listPosterShellRef}
+            data-poster-glow-enhanced={
+              posterGlowEnhanced || isPreviewEnterSourceActive ? 'true' : undefined
+            }
             title={isEditing ? undefined : 'Open details'}
             aria-label={isEditing ? undefined : 'Open film details'}
-            className={`relative w-[100px] h-[150px] overflow-hidden transition-all duration-150 ease-out origin-center shadow-lg ${showPosterSlotLoading ? 'bg-[#1F1F1F]' : ''} ${isEditing ? 'cursor-default group/posteredit translate-x-[44px] rounded-[8px] group-hover:rounded-none' : 'cursor-pointer group-hover:scale-115 rounded-none'}`}
+            className={`filmbase-poster-shell relative w-[100px] h-[150px] overflow-visible transition-all duration-150 ease-out origin-center shadow-lg ${showPosterSlotLoading ? 'bg-[#1F1F1F]' : ''} ${isEditing ? 'cursor-default group/posteredit translate-x-[44px] rounded-[8px] group-hover:rounded-none' : 'cursor-pointer group-hover:scale-115 rounded-none'}`}
             onClick={
               isEditing
                 ? undefined
@@ -9789,6 +9887,18 @@ function MovieCard({
                   }
             }
           >
+            {posterGlowEnabled && movie.posterUrl.trim().length > 0 && !posterFailed ? (
+              <PosterGlowBackLayer
+                src={movie.posterUrl}
+                loading={posterFetch.loading}
+                imgKey={`glow-list-${movie.id}-${posterListIndex}-${movie.posterUrl}`}
+              />
+            ) : null}
+            <div
+              className={`filmbase-poster-glow-front h-full w-full ${
+                isEditing ? 'rounded-[8px] group-hover:rounded-none' : 'rounded-none'
+              }`}
+            >
             {showPosterSlotLoading ? <LibraryPosterFrameLoadingGlyph /> : null}
             {movie.posterUrl.trim().length > 0 && !posterFailed ? (
               <img draggable={false}
@@ -9817,6 +9927,7 @@ function MovieCard({
                 aria-hidden
               />
             ) : null}
+            </div>
           </div>
         </div>
         
@@ -10015,7 +10126,10 @@ function MovieCard({
     >
       <div
         ref={gridPosterShellRef}
-        className={`relative aspect-[2/3] overflow-hidden mb-3 shadow-2xl transition-all duration-150 ease-out origin-bottom border-none ${
+        data-poster-glow-enhanced={
+          posterGlowEnhanced || isPreviewEnterSourceActive ? 'true' : undefined
+        }
+        className={`filmbase-poster-shell relative aspect-[2/3] overflow-visible mb-3 shadow-2xl transition-all duration-150 ease-out origin-bottom border-none ${
           showPosterSlotLoading ? 'bg-[#1F1F1F]' : ''
         } ${
           isEditing
@@ -10023,6 +10137,20 @@ function MovieCard({
             : 'rounded-none group-hover:rounded-none'
         } ${!isEditing ? 'group-hover:scale-115' : ''}`}
       >
+        {posterGlowEnabled && movie.posterUrl.trim().length > 0 && !posterFailed ? (
+          <PosterGlowBackLayer
+            src={movie.posterUrl}
+            loading={posterFetch.loading}
+            imgKey={`glow-${movie.id}-${posterListIndex}-${movie.isMetadataPending ? 'p' : 'r'}-${movie.posterUrl}`}
+          />
+        ) : null}
+        <div
+          className={`filmbase-poster-glow-front h-full w-full ${
+            isEditing
+              ? 'rounded-[16px] group-hover/posteredit:rounded-none group-hover:rounded-none'
+              : 'rounded-none group-hover:rounded-none'
+          }`}
+        >
         {isEditing && (
           <button
             type="button"
@@ -10207,6 +10335,7 @@ function MovieCard({
           >
             Play Trailer
           </button>
+        </div>
         </div>
         {confettiRun > 0 && !isEditing ? (
           <RatingConfettiBurst key={confettiRun} pieces={90} onComplete={() => setConfettiRun(0)} />

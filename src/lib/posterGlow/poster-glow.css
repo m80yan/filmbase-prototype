@@ -1,0 +1,68 @@
+/**
+ * 生产海报边缘发光：CSS 变量驱动，固定 blur，仅过渡 opacity / transform。
+ */
+
+.filmbase-poster-glow-root {
+  --glow-intensity: 0.55;
+  --glow-hover-intensity: 0.75;
+  --glow-distance: 32px;
+  --glow-scale: 1.1;
+  --glow-saturate: 1.15;
+}
+
+.filmbase-poster-glow-root[data-glow-preview='hover'] .filmbase-poster-shell .filmbase-poster-glow-back {
+  opacity: var(--glow-hover-intensity);
+  transform: scale(calc(var(--glow-scale) * 1.02));
+}
+
+.filmbase-poster-shell {
+  isolation: isolate;
+}
+
+.filmbase-poster-glow-back {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+  opacity: var(--glow-intensity);
+  transform: scale(var(--glow-scale));
+  transform-origin: center center;
+  filter: blur(var(--glow-distance)) saturate(var(--glow-saturate));
+  transition:
+    opacity 180ms ease-out,
+    transform 180ms ease-out;
+  will-change: opacity, transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .filmbase-poster-glow-back {
+    transition: none;
+  }
+}
+
+.group:hover .filmbase-poster-shell .filmbase-poster-glow-back,
+.group:focus-within .filmbase-poster-shell .filmbase-poster-glow-back,
+.filmbase-poster-shell:hover .filmbase-poster-glow-back,
+.filmbase-poster-shell:focus-within .filmbase-poster-glow-back,
+.filmbase-poster-shell[data-poster-glow-enhanced='true'] .filmbase-poster-glow-back {
+  opacity: var(--glow-hover-intensity);
+  transform: scale(calc(var(--glow-scale) * 1.02));
+}
+
+.filmbase-poster-glow-front {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+}
+
+.filmbase-poster-glow-editor-panel {
+  background: rgba(26, 26, 26, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #f2f2f2;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(12px);
+}
