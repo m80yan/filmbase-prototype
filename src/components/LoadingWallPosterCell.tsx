@@ -46,6 +46,7 @@ export function LoadingWallPosterCell({
   return (
     <div
       ref={rootRef}
+      data-testid="loading-wall-poster-cell"
       className="loading-wall-poster-cell relative shrink-0"
       style={{ width, height }}
     >

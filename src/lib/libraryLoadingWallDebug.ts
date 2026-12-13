@@ -17,8 +17,8 @@ export type LibraryLoadingWallEditorDebug = LibraryLoadingWallDebugTuning & {
 export const LIBRARY_LOADING_WALL_TUNING: LibraryLoadingWallDebugTuning = {
   speedPxPerSec: 28,
   direction: 1,
-  columnGapMul: 2,
-  rowGapMul: 2,
+  columnGapMul: 1,
+  rowGapMul: 1,
 };
 
 /** `localStorage` 键：为 `1` 时启动页永不自动进片库，直至调试面板点「进入片库」。 */

@@ -205,7 +205,7 @@ export function LibraryLoadingWall({
           <div
             className="flex h-full w-full items-start justify-start overflow-visible"
             style={{
-              width: contentWidthPx,
+              width: contentWidthPx > 0 ? contentWidthPx : '100%',
               maxWidth: '100%',
               gap: layout.columnGap,
             }}

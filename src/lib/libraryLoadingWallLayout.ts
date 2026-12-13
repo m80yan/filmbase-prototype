@@ -25,7 +25,7 @@ export type LoadingWallLayout = {
 /**
  * 与 Grid `repeat(auto-fill, minmax(posterSize, 1fr))` 同列数。
  *
- * @param contentWidthPx 主内容区可用宽（无限画布，无左右 padding）
+ * @param contentWidthPx Grid 几何 probe 内容区宽（与 `px-8` 内网格同宽）
  * @param posterSizePx slider 下限
  */
 export function computeGridColumnCount(contentWidthPx: number, posterSizePx: number): number {

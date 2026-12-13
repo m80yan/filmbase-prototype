@@ -51,6 +51,17 @@ import {
 } from './lib/libraryLoadingWallPosters';
 import { SidebarSectionLabelShimmer } from './components/SidebarSectionLabelShimmer';
 import { FlipboardCounter } from './components/FlipboardCounter';
+import { LibraryGridGeometryProbe } from './components/LibraryGridGeometryProbe';
+import { LoadingPosterGlowEditorPanel } from './components/LoadingPosterGlowEditorPanel';
+import {
+  getPosterSizeLevelsForGridWidth,
+  LIBRARY_GRID_WIDTH_EPSILON_PX,
+  nearestPosterSizeLevelIndex,
+  observeGridContentWidthPx,
+} from './lib/libraryGridGeometry';
+import { resolveSidebarAllFilmsCount } from './lib/librarySidebarFilmsCount';
+import { isLibraryLoadingDebugEnabled } from './lib/libraryLoadingWallDebug';
+import type { LoadingPosterGlowInteractionPreview } from './lib/loadingPosterGlowSettings';
 import { ClearSearchButton } from './components/ClearSearchButton';
 import GenreSidebarItem, { GENRE_HOVER_ICON_SLUGS } from './components/GenreSidebarItem';
 import {
@@ -1097,38 +1108,6 @@ const MAIN_MODAL_PANEL_TRANSITION = { duration: 0.24, ease: 'easeInOut' } as con
  */
 function clampPosterSizePx(px: number): number {
   return Math.min(GRID_POSTER_SIZE_MAX_PX, Math.max(GRID_POSTER_SIZE_MIN_PX, px));
-}
-
-/** 按当前网格宽度折叠会产生相同 CSS Grid 列布局的海报尺寸候选。 */
-function getPosterSizeLevelsForGridWidth(gridWidthPx: number): number[] {
-  if (gridWidthPx <= 0) return [];
-
-  const levels: number[] = [];
-  let previousColumnCount: number | null = null;
-  for (
-    let candidate = GRID_POSTER_SIZE_MIN_PX;
-    candidate <= GRID_POSTER_SIZE_MAX_PX;
-    candidate += GRID_POSTER_SIZE_STEP_PX
-  ) {
-    const columnCount = Math.max(
-      1,
-      Math.floor((gridWidthPx + GRID_POSTER_GAP_X_PX) / (candidate + GRID_POSTER_GAP_X_PX)),
-    );
-    if (columnCount === previousColumnCount) continue;
-    levels.push(candidate);
-    previousColumnCount = columnCount;
-  }
-  return levels;
-}
-
-function nearestPosterSizeLevelIndex(levels: readonly number[], posterSizePx: number): number {
-  let nearestIndex = 0;
-  for (let index = 1; index < levels.length; index += 1) {
-    if (Math.abs(levels[index]! - posterSizePx) < Math.abs(levels[nearestIndex]! - posterSizePx)) {
-      nearestIndex = index;
-    }
-  }
-  return nearestIndex;
 }
 
 function posterSizeLevelArraysEqual(a: readonly number[], b: readonly number[]): boolean {
@@ -2210,20 +2189,31 @@ export default function App() {
   const addMovieImdbUrlInputRef = useRef<HTMLInputElement>(null);
   /** 主片库纵向滚动容器（网格/列表共用），用于 `scrollIntoView` 的滚动祖先与可见区判断。 */
   const mainLibraryScrollRef = useRef<HTMLDivElement>(null);
-  /** 加载墙视口宽 snapshot：`mainPreviewHost` 全宽，3 秒内不跟 resize。 */
-  const [loadingWallContentWidthPx, setLoadingWallContentWidthPx] = useState(0);
+  /** 与 Grid probe 同源的内容区宽度（px）；loading 期间随 ResizeObserver 更新。 */
+  const [libraryGridContentWidthPx, setLibraryGridContentWidthPx] = useState(0);
   const [loadingWallPosters, setLoadingWallPosters] = useState<LibraryLoadingWallPoster[]>([]);
   const loadingWallShuffleKeyRef = useRef<string | null>(null);
   const holdStartupReveal = false;
   const holdStartupRevealRef = useRef(false);
-  const isLoadingWallDebugPaused = false;
+  const isLoadingWallDebugPaused = import.meta.env.DEV && isLibraryLoadingDebugEnabled();
   const pauseLibraryStartupRevealRef = useRef<(() => void) | null>(null);
   const resumeLibraryStartupRevealRef = useRef<(() => void) | null>(null);
   const forceRevealLibraryRef = useRef<(() => void) | null>(null);
-  const { settings: loadingPosterGlowSettings, cssVars: loadingPosterGlowCssVars } =
-    useLoadingPosterGlowSettings();
+  const {
+    settings: loadingPosterGlowSettings,
+    cssVars: loadingPosterGlowCssVars,
+    updateField: updateLoadingPosterGlowField,
+    setNumeric: setLoadingPosterGlowNumeric,
+    reset: resetLoadingPosterGlow,
+  } = useLoadingPosterGlowSettings();
+  const [loadingPosterGlowPreview, setLoadingPosterGlowPreview] =
+    useState<LoadingPosterGlowInteractionPreview>('resting');
+  const showLoadingPosterGlowEditor = isLibraryLoadingDebugEnabled();
   /** Poster View 实际网格宽度，用于只暴露会改变 CSS Grid 布局的海报尺寸刻度。 */
   const posterGridRef = useRef<HTMLDivElement>(null);
+  const libraryGridProbeRef = useRef<HTMLDivElement>(null);
+  const posterSizeUserAdjustedRef = useRef(false);
+  const posterSizeSyncedGridWidthRef = useRef<number | null>(null);
   const [listScrollbarMetrics, setListScrollbarMetrics] = useState({
     scrollTop: 0,
     scrollHeight: 0,
@@ -2762,6 +2752,11 @@ export default function App() {
         setLibraryStartupNotice(frame.notice);
         if (pendingFailed) setLibraryActionError('Could not connect to shared library.');
       }
+      const hydrateElapsedMs = performance.now() - libraryLoadStartedAt;
+      console.info(
+        `[Library] Hydrated after ${hydrateElapsedMs.toFixed(0)} ms (budget ${LIBRARY_STARTUP_BLOCK_BUDGET_MS} ms).`,
+      );
+      performance.mark('filmbase-library-hydrated');
       setIsMoviesHydrated(true);
     };
 
@@ -5082,23 +5077,73 @@ export default function App() {
     selectedRatings.length === 0 &&
     !searchQuery;
 
-  /** 侧栏 All Films 计数：默认态为全库，带筛选刷新时为 `filteredMovies.length`。 */
-  const sidebarAllFilmsSettledCount = isAllFilmsDefaultView ? movies.length : filteredMovies.length;
+  const sidebarAllFilmsCount = useMemo(
+    () =>
+      resolveSidebarAllFilmsCount({
+        isAllFilmsDefaultView,
+        movies,
+        filteredCount: filteredMovies.length,
+      }),
+    [isAllFilmsDefaultView, movies, filteredMovies.length],
+  );
+
+  /** 侧栏 All Films 计数：默认态为全库，带筛选刷新时为筛选结果数。 */
+  const sidebarAllFilmsSettledCount = isAllFilmsDefaultView
+    ? (sidebarAllFilmsCount.display ?? 0)
+    : filteredMovies.length;
   const shouldShowSidebarAllFilmsCount =
     !isRecentlyAddedFilter &&
     (!isMoviesHydrated || isAllFilmsDefaultView || activeFilterCount > 0);
 
+  const syncPosterSizeLevelsFromGridWidth = useCallback(
+    (gridWidthPx: number, options?: { preserveUserPosterSize?: boolean }) => {
+      if (gridWidthPx <= 0) return;
+      const nextLevels = getPosterSizeLevelsForGridWidth(gridWidthPx);
+      if (nextLevels.length < 2) return;
+
+      const widthUnchanged =
+        posterSizeSyncedGridWidthRef.current != null &&
+        Math.abs(gridWidthPx - posterSizeSyncedGridWidthRef.current) <=
+          LIBRARY_GRID_WIDTH_EPSILON_PX;
+
+      setPosterSizeLevels((current) =>
+        posterSizeLevelArraysEqual(current, nextLevels) ? current : nextLevels,
+      );
+
+      if (widthUnchanged && posterSizeSyncedGridWidthRef.current != null) {
+        return;
+      }
+
+      posterSizeSyncedGridWidthRef.current = gridWidthPx;
+
+      if (options?.preserveUserPosterSize || posterSizeUserAdjustedRef.current) {
+        setPosterSize((current) => nextLevels[nearestPosterSizeLevelIndex(nextLevels, current)]!);
+        return;
+      }
+
+      setPosterSize((current) => nextLevels[nearestPosterSizeLevelIndex(nextLevels, current)]!);
+    },
+    [],
+  );
+
   useLayoutEffect(() => {
-    if (isMoviesHydrated) {
-      setLoadingWallContentWidthPx(0);
-      return;
-    }
-    if (loadingWallContentWidthPx > 0) return;
-    const host = mainPreviewHostRef.current;
-    if (!host) return;
-    const nextWidth = host.clientWidth;
-    if (nextWidth > 0) setLoadingWallContentWidthPx(nextWidth);
-  }, [isMoviesHydrated, loadingWallContentWidthPx, isSidebarOpen, windowMode, floatingShellSizePx.w]);
+    const probe = libraryGridProbeRef.current;
+    if (!probe) return;
+    if (viewMode !== 'grid' && isMoviesHydrated) return;
+
+    return observeGridContentWidthPx(probe, (widthPx) => {
+      if (widthPx > 0) setLibraryGridContentWidthPx(widthPx);
+      syncPosterSizeLevelsFromGridWidth(widthPx);
+    });
+  }, [
+    viewMode,
+    isMoviesHydrated,
+    isSidebarOpen,
+    windowMode,
+    floatingShellSizePx.w,
+    desktopViewportPx.w,
+    syncPosterSizeLevelsFromGridWidth,
+  ]);
 
   useEffect(() => {
     if (isMoviesHydrated) {
@@ -5457,24 +5502,13 @@ export default function App() {
    * 宽度无效或只能产生一个布局时不覆盖现有刻度，避免渲染损坏的零段 slider。
    */
   useLayoutEffect(() => {
-    if (viewMode !== 'grid') return;
+    if (!isMoviesHydrated || viewMode !== 'grid') return;
     const grid = posterGridRef.current;
     if (!grid) return;
 
-    const syncLevels = () => {
-      const nextLevels = getPosterSizeLevelsForGridWidth(grid.getBoundingClientRect().width);
-      if (nextLevels.length < 2) return;
-      setPosterSizeLevels((current) =>
-        posterSizeLevelArraysEqual(current, nextLevels) ? current : nextLevels,
-      );
-      setPosterSize((current) => nextLevels[nearestPosterSizeLevelIndex(nextLevels, current)]!);
-    };
-
-    syncLevels();
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(syncLevels);
-    observer.observe(grid);
-    return () => observer.disconnect();
+    return observeGridContentWidthPx(grid, (widthPx) => {
+      syncPosterSizeLevelsFromGridWidth(widthPx, { preserveUserPosterSize: true });
+    });
   }, [
     viewMode,
     isMoviesHydrated,
@@ -5483,6 +5517,7 @@ export default function App() {
     windowMode,
     floatingShellSizePx.w,
     desktopViewportPx.w,
+    syncPosterSizeLevelsFromGridWidth,
   ]);
 
   const listScrollbarTrackHeight = Math.max(
@@ -6465,7 +6500,10 @@ export default function App() {
               {shouldShowSidebarAllFilmsCount ? (
                 <span className="col-start-2 flex h-full items-center justify-center text-center leading-none">
                   {!isMoviesHydrated ? (
-                    <FlipboardCounter value={null} />
+                    <FlipboardCounter
+                      value={sidebarAllFilmsCount.display}
+                      authoritativeMax={sidebarAllFilmsCount.authoritativeMax}
+                    />
                   ) : (
                     sidebarAllFilmsSettledCount
                   )}
@@ -6960,7 +6998,10 @@ export default function App() {
                 <div className="flex items-center gap-3">
                   <button
                     type="button"
-                    onClick={() => setPosterSize(posterSizeLevels[Math.max(0, posterSizeLevelIndex - 1)]!)}
+                    onClick={() => {
+                      posterSizeUserAdjustedRef.current = true;
+                      setPosterSize(posterSizeLevels[Math.max(0, posterSizeLevelIndex - 1)]!);
+                    }}
                     disabled={
                       isPosterSizeControlDisabled ||
                       posterSizeLevelIndex === 0
@@ -7048,18 +7089,22 @@ export default function App() {
                       step={1}
                       value={posterSizeLevelIndex}
                       disabled={isPosterSizeControlDisabled}
-                      onChange={(e) => setPosterSize(posterSizeLevels[Number(e.target.value)]!)}
+                      onChange={(e) => {
+                        posterSizeUserAdjustedRef.current = true;
+                        setPosterSize(posterSizeLevels[Number(e.target.value)]!);
+                      }}
                       className="absolute inset-0 z-10 h-full w-full cursor-pointer appearance-none opacity-0 focus:outline-none disabled:cursor-not-allowed"
                       aria-label="Poster grid size"
                     />
                   </div>
                   <button
                     type="button"
-                    onClick={() =>
+                    onClick={() => {
+                      posterSizeUserAdjustedRef.current = true;
                       setPosterSize(
                         posterSizeLevels[Math.min(posterSizeLevels.length - 1, posterSizeLevelIndex + 1)]!,
-                      )
-                    }
+                      );
+                    }}
                     disabled={
                       isPosterSizeControlDisabled ||
                       posterSizeLevelIndex === posterSizeLevels.length - 1
@@ -7318,18 +7363,6 @@ export default function App() {
           ref={mainPreviewHostRef}
           className="relative flex-1 min-h-0 overflow-hidden"
         >
-          {!isMoviesHydrated ? (
-            <LibraryLoadingWall
-              className="absolute inset-0 z-[1]"
-              posters={loadingWallPosters}
-              contentWidthPx={loadingWallContentWidthPx}
-              posterSizePx={posterSize}
-              glowCssVars={loadingPosterGlowCssVars}
-              glowEnabled={loadingPosterGlowSettings.glowEnabled}
-              glowInteractionPreview="resting"
-              isEmbeddedInIframe={detectEmbeddedInIframe()}
-            />
-          ) : null}
           <div
             ref={!isListViewRowsScrollSplit ? mainLibraryScrollRef : undefined}
             inert={isBackgroundInert ? true : undefined}
@@ -7342,7 +7375,7 @@ export default function App() {
                       : 'overflow-y-auto'
                   }`
             } ${isBackgroundInert ? 'pointer-events-none cursor-default' : ''} ${
-              !isMoviesHydrated ? 'pointer-events-none invisible h-0 overflow-hidden' : ''
+              !isMoviesHydrated ? 'pointer-events-none' : ''
             }`}
           >
         {/* Content area — vertical padding off while poster preview / 预告片 overlay 打开 */}
@@ -7350,9 +7383,24 @@ export default function App() {
           className={
             isListViewRowsScrollSplit
               ? 'flex h-full min-h-0 flex-col px-0 pt-0 pb-0'
-              : `pb-8 ${viewMode === 'list' ? 'pt-0 px-0' : 'pt-4 px-8'}`
+              : `relative pb-8 ${viewMode === 'list' ? 'pt-0 px-0' : 'pt-4 px-8'}`
           }
         >
+          {!isMoviesHydrated && viewMode === 'grid' ? (
+            <LibraryLoadingWall
+              className="absolute inset-0 z-[1]"
+              posters={loadingWallPosters}
+              contentWidthPx={libraryGridContentWidthPx}
+              posterSizePx={posterSize}
+              glowCssVars={loadingPosterGlowCssVars}
+              glowEnabled={loadingPosterGlowSettings.glowEnabled}
+              glowInteractionPreview={loadingPosterGlowPreview}
+              isEmbeddedInIframe={detectEmbeddedInIframe()}
+            />
+          ) : null}
+          {viewMode === 'grid' ? (
+            <LibraryGridGeometryProbe ref={libraryGridProbeRef} posterSizePx={posterSize} />
+          ) : null}
           {isMoviesHydrated ? (
             <>
           {isListViewRowsScrollSplit ? (
@@ -9001,6 +9049,16 @@ export default function App() {
           style={{ boxShadow: FILMBASE_INNER_WINDOW_STROKE_BOX_SHADOW }}
         />
       ) : null}
+      {showLoadingPosterGlowEditor && !isMoviesHydrated ? (
+        <LoadingPosterGlowEditorPanel
+          settings={loadingPosterGlowSettings}
+          onToggleEnabled={(enabled) => updateLoadingPosterGlowField('glowEnabled', enabled)}
+          onNumeric={setLoadingPosterGlowNumeric}
+          onPreview={setLoadingPosterGlowPreview}
+          onReset={resetLoadingPosterGlow}
+          onEnterLibrary={() => forceRevealLibraryRef.current?.()}
+        />
+      ) : null}
       </div>
       </FilmbaseWindowShellMount>
     </div>
@@ -10345,6 +10403,7 @@ function MovieCard({
     >
       <div
         ref={gridPosterShellRef}
+        data-testid="grid-poster-shell"
         className={`relative aspect-[2/3] overflow-hidden mb-3 shadow-2xl transition-all duration-150 ease-out origin-bottom border-none ${
           showPosterSlotLoading ? 'bg-[#1F1F1F]' : ''
         } ${
