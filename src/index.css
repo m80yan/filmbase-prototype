@@ -416,7 +416,7 @@
   --glow-intensity: 0.3;
   --glow-hover-intensity: 0.42;
   --glow-distance: 20px;
-  --glow-scale: 1;
+  --glow-scale: 1.1;
   --glow-saturate: 1.4;
 }
 
@@ -468,5 +468,12 @@
 @media (prefers-reduced-motion: reduce) {
   .library-loading-wall .loading-wall-poster__glow {
     transition: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .poster-frame__image,
+  .poster-frame__loading-shade {
+    transition: none !important;
   }
 }

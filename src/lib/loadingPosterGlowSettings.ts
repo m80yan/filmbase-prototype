@@ -20,7 +20,7 @@ export const DEFAULT_LOADING_POSTER_GLOW_SETTINGS: LoadingPosterGlowSettings = {
   intensity: 0.3,
   hoverIntensity: 0.42,
   distance: 20,
-  scale: 1,
+  scale: 1.1,
   saturate: 1.4,
   interactionPreview: 'resting',
 };

@@ -52,7 +52,6 @@ import {
 import { SidebarSectionLabelShimmer } from './components/SidebarSectionLabelShimmer';
 import { FlipboardCounter } from './components/FlipboardCounter';
 import { LibraryGridGeometryProbe } from './components/LibraryGridGeometryProbe';
-import { LoadingPosterGlowEditorPanel } from './components/LoadingPosterGlowEditorPanel';
 import {
   getPosterSizeLevelsForGridWidth,
   LIBRARY_GRID_WIDTH_EPSILON_PX,
@@ -61,8 +60,12 @@ import {
   observeLibraryGridLayoutMetrics,
 } from './lib/libraryGridGeometry';
 import { resolveSidebarAllFilmsCount } from './lib/librarySidebarFilmsCount';
-import { isLibraryLoadingDebugEnabled } from './lib/libraryLoadingWallDebug';
-import type { LoadingPosterGlowInteractionPreview } from './lib/loadingPosterGlowSettings';
+import {
+  SIDEBAR_FILTER_LOADING_OPACITY,
+  SIDEBAR_FILTER_REVEAL_OPACITY_FROM,
+  SIDEBAR_FILTER_SECTION_REVEAL_MS,
+  useSidebarFilterStaggerReveal,
+} from './lib/sidebarFilterStaggerReveal';
 import { ClearSearchButton } from './components/ClearSearchButton';
 import GenreSidebarItem, { GENRE_HOVER_ICON_SLUGS } from './components/GenreSidebarItem';
 import {
@@ -1159,8 +1162,8 @@ const FILMBASE_FLOATING_MIN_HEIGHT_PX = 500;
  */
 const FILMBASE_SIDEBAR_AUTO_COLLAPSE_AT_WIDTH_PX = 1024;
 
-/** 片库 hydrate 后侧栏 Genre / Year / My Rating 淡入与高度展开动画时长（ms）。 */
-const SIDEBAR_FILTER_SECTION_REVEAL_MS = 210;
+/** 各筛选区块展开动画缓动，与标题淡入一致。 */
+const SIDEBAR_FILTER_SECTION_REVEAL_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
 /** hydrate 后筛选标题 chevron 由 `>` 旋至向下的动画时长（ms）。 */
 const SIDEBAR_FILTER_CHEVRON_ROTATE_MS = 320;
 
@@ -2200,20 +2203,13 @@ export default function App() {
   const loadingWallShuffleKeyRef = useRef<string | null>(null);
   const holdStartupReveal = false;
   const holdStartupRevealRef = useRef(false);
-  const isLoadingWallDebugPaused = import.meta.env.DEV && isLibraryLoadingDebugEnabled();
+  /** 固定 3s 后进片库；不再因 debug 标志暂停（避免长期卡在 loading 墙）。 */
+  const isLoadingWallDebugPaused = false;
   const pauseLibraryStartupRevealRef = useRef<(() => void) | null>(null);
   const resumeLibraryStartupRevealRef = useRef<(() => void) | null>(null);
   const forceRevealLibraryRef = useRef<(() => void) | null>(null);
-  const {
-    settings: loadingPosterGlowSettings,
-    cssVars: loadingPosterGlowCssVars,
-    updateField: updateLoadingPosterGlowField,
-    setNumeric: setLoadingPosterGlowNumeric,
-    reset: resetLoadingPosterGlow,
-  } = useLoadingPosterGlowSettings();
-  const [loadingPosterGlowPreview, setLoadingPosterGlowPreview] =
-    useState<LoadingPosterGlowInteractionPreview>('resting');
-  const showLoadingPosterGlowEditor = isLibraryLoadingDebugEnabled();
+  const { settings: loadingPosterGlowSettings, cssVars: loadingPosterGlowCssVars } =
+    useLoadingPosterGlowSettings();
   /** Poster View 实际网格宽度，用于只暴露会改变 CSS Grid 布局的海报尺寸刻度。 */
   const posterGridRef = useRef<HTMLDivElement>(null);
   const libraryGridProbeRef = useRef<HTMLDivElement>(null);
@@ -2762,6 +2758,7 @@ export default function App() {
         `[Library] Hydrated after ${hydrateElapsedMs.toFixed(0)} ms (budget ${LIBRARY_STARTUP_BLOCK_BUDGET_MS} ms).`,
       );
       performance.mark('filmbase-library-hydrated');
+      setViewMode('grid');
       setIsMoviesHydrated(true);
     };
 
@@ -3956,6 +3953,21 @@ export default function App() {
   const isSidebarDynamicFilterExpanded = (
     section: keyof typeof expandedSections,
   ): boolean => isMoviesHydrated && expandedSections[section];
+
+  const {
+    getStaggerDelaySec,
+    getListStaggerDelaySec,
+    isSectionLabelReady,
+    prefersReducedMotion: prefersSidebarFilterReducedMotion,
+  } = useSidebarFilterStaggerReveal(isMoviesHydrated);
+
+  const sidebarFilterHeaderOpacity = prefersSidebarFilterReducedMotion
+    ? isMoviesHydrated
+      ? 1
+      : SIDEBAR_FILTER_LOADING_OPACITY
+    : isMoviesHydrated
+      ? [SIDEBAR_FILTER_REVEAL_OPACITY_FROM, 1]
+      : SIDEBAR_FILTER_LOADING_OPACITY;
 
   const allUniqueGenres = useMemo(() => {
     const set = new Set<string>();
@@ -6235,16 +6247,24 @@ export default function App() {
               }`}
             >
             <div>
-              <button
+              <motion.button
                 type="button"
+                initial={false}
+                animate={{ opacity: sidebarFilterHeaderOpacity }}
+                transition={{
+                  duration: prefersSidebarFilterReducedMotion
+                    ? 0
+                    : SIDEBAR_FILTER_SECTION_REVEAL_MS / 1000,
+                  ease: SIDEBAR_FILTER_SECTION_REVEAL_EASE,
+                  delay: getStaggerDelaySec(0),
+                }}
                 onClick={() => toggleSection('genre')}
                 disabled={!isMoviesHydrated}
                 tabIndex={isMoviesHydrated ? 0 : -1}
                 aria-disabled={!isMoviesHydrated}
-                style={{ opacity: isMoviesHydrated ? 1 : 0.45, transition: `opacity ${SIDEBAR_FILTER_SECTION_REVEAL_MS}ms ease-out` }}
                 className="sticky top-0 z-30 flex h-6 w-[198px] items-center justify-between pl-2.5 pr-2 text-[12px] font-bold text-white/40 uppercase tracking-wider mb-1.5 group bg-[var(--film-sidebar-bg)] hover:text-white/60 transition-colors disabled:cursor-default"
               >
-                {!isMoviesHydrated ? (
+                {!isSectionLabelReady('genre') ? (
                   <SidebarSectionLabelShimmer label="Genre" />
                 ) : (
                   <span>Genre</span>
@@ -6260,14 +6280,20 @@ export default function App() {
                 >
                   <ChevronRight size={16} strokeWidth={2.5} />
                 </motion.div>
-              </button>
+              </motion.button>
               <motion.div
                 initial={false}
                 animate={{ 
                   height: isSidebarDynamicFilterExpanded('genre') ? 'auto' : 0,
                   opacity: isSidebarDynamicFilterExpanded('genre') ? 1 : 0,
                 }}
-                transition={{ duration: SIDEBAR_FILTER_SECTION_REVEAL_MS / 1000, ease: 'easeOut' }}
+                transition={{
+                  duration: prefersSidebarFilterReducedMotion
+                    ? 0
+                    : SIDEBAR_FILTER_SECTION_REVEAL_MS / 1000,
+                  ease: SIDEBAR_FILTER_SECTION_REVEAL_EASE,
+                  delay: getListStaggerDelaySec(0),
+                }}
                 className="overflow-hidden w-[203px]"
               >
                 <ul
@@ -6350,16 +6376,24 @@ export default function App() {
             </div>
 
             <div>
-              <button
+              <motion.button
                 type="button"
+                initial={false}
+                animate={{ opacity: sidebarFilterHeaderOpacity }}
+                transition={{
+                  duration: prefersSidebarFilterReducedMotion
+                    ? 0
+                    : SIDEBAR_FILTER_SECTION_REVEAL_MS / 1000,
+                  ease: SIDEBAR_FILTER_SECTION_REVEAL_EASE,
+                  delay: getStaggerDelaySec(1),
+                }}
                 onClick={() => toggleSection('year')}
                 disabled={!isMoviesHydrated}
                 tabIndex={isMoviesHydrated ? 0 : -1}
                 aria-disabled={!isMoviesHydrated}
-                style={{ opacity: isMoviesHydrated ? 1 : 0.45, transition: `opacity ${SIDEBAR_FILTER_SECTION_REVEAL_MS}ms ease-out` }}
                 className="sticky top-0 z-10 flex h-6 w-[198px] items-center justify-between pl-2.5 pr-2 text-[12px] font-bold text-white/40 uppercase tracking-wider mb-1.5 group bg-[var(--film-sidebar-bg)] hover:text-white/60 transition-colors disabled:cursor-default"
               >
-                {!isMoviesHydrated ? (
+                {!isSectionLabelReady('year') ? (
                   <SidebarSectionLabelShimmer label="Year" />
                 ) : (
                   <span>Year</span>
@@ -6375,14 +6409,20 @@ export default function App() {
                 >
                   <ChevronRight size={16} strokeWidth={2.5} />
                 </motion.div>
-              </button>
+              </motion.button>
               <motion.div
                 initial={false}
                 animate={{ 
                   height: isSidebarDynamicFilterExpanded('year') ? 'auto' : 0,
                   opacity: isSidebarDynamicFilterExpanded('year') ? 1 : 0,
                 }}
-                transition={{ duration: SIDEBAR_FILTER_SECTION_REVEAL_MS / 1000, ease: 'easeOut' }}
+                transition={{
+                  duration: prefersSidebarFilterReducedMotion
+                    ? 0
+                    : SIDEBAR_FILTER_SECTION_REVEAL_MS / 1000,
+                  ease: SIDEBAR_FILTER_SECTION_REVEAL_EASE,
+                  delay: getListStaggerDelaySec(1),
+                }}
                 className="overflow-hidden w-[203px]"
               >
                 <ul className="space-y-0.5 w-[203px]">
@@ -6420,16 +6460,24 @@ export default function App() {
             </div>
 
             <div>
-              <button
+              <motion.button
                 type="button"
+                initial={false}
+                animate={{ opacity: sidebarFilterHeaderOpacity }}
+                transition={{
+                  duration: prefersSidebarFilterReducedMotion
+                    ? 0
+                    : SIDEBAR_FILTER_SECTION_REVEAL_MS / 1000,
+                  ease: SIDEBAR_FILTER_SECTION_REVEAL_EASE,
+                  delay: getStaggerDelaySec(2),
+                }}
                 onClick={() => toggleSection('ratings')}
                 disabled={!isMoviesHydrated}
                 tabIndex={isMoviesHydrated ? 0 : -1}
                 aria-disabled={!isMoviesHydrated}
-                style={{ opacity: isMoviesHydrated ? 1 : 0.45, transition: `opacity ${SIDEBAR_FILTER_SECTION_REVEAL_MS}ms ease-out` }}
                 className="sticky top-0 z-10 flex h-6 w-[198px] items-center justify-between pl-2.5 pr-2 text-[12px] font-bold text-white/40 uppercase tracking-wider mb-1.5 group bg-[var(--film-sidebar-bg)] hover:text-white/60 transition-colors disabled:cursor-default"
               >
-                {!isMoviesHydrated ? (
+                {!isSectionLabelReady('ratings') ? (
                   <SidebarSectionLabelShimmer label="My Rating" />
                 ) : (
                   <span>My Rating</span>
@@ -6445,14 +6493,20 @@ export default function App() {
                 >
                   <ChevronRight size={16} strokeWidth={2.5} />
                 </motion.div>
-              </button>
+              </motion.button>
               <motion.div
                 initial={false}
                 animate={{ 
                   height: isSidebarDynamicFilterExpanded('ratings') ? 'auto' : 0,
                   opacity: isSidebarDynamicFilterExpanded('ratings') ? 1 : 0,
                 }}
-                transition={{ duration: SIDEBAR_FILTER_SECTION_REVEAL_MS / 1000, ease: 'easeOut' }}
+                transition={{
+                  duration: prefersSidebarFilterReducedMotion
+                    ? 0
+                    : SIDEBAR_FILTER_SECTION_REVEAL_MS / 1000,
+                  ease: SIDEBAR_FILTER_SECTION_REVEAL_EASE,
+                  delay: getListStaggerDelaySec(2),
+                }}
                 className="overflow-hidden w-[203px]"
               >
                 <ul className="space-y-0.5 w-[203px]">
@@ -7384,7 +7438,7 @@ export default function App() {
               posterSizePx={posterSize}
               glowCssVars={loadingPosterGlowCssVars}
               glowEnabled={loadingPosterGlowSettings.glowEnabled}
-              glowInteractionPreview={loadingPosterGlowPreview}
+              glowInteractionPreview="resting"
               isEmbeddedInIframe={detectEmbeddedInIframe()}
             />
           ) : null}
@@ -9060,16 +9114,6 @@ export default function App() {
           aria-hidden
           className="filmbase-inner-window-stroke pointer-events-none absolute inset-0 rounded-[inherit] z-[500]"
           style={{ boxShadow: FILMBASE_INNER_WINDOW_STROKE_BOX_SHADOW }}
-        />
-      ) : null}
-      {showLoadingPosterGlowEditor && !isMoviesHydrated ? (
-        <LoadingPosterGlowEditorPanel
-          settings={loadingPosterGlowSettings}
-          onToggleEnabled={(enabled) => updateLoadingPosterGlowField('glowEnabled', enabled)}
-          onNumeric={setLoadingPosterGlowNumeric}
-          onPreview={setLoadingPosterGlowPreview}
-          onReset={resetLoadingPosterGlow}
-          onEnterLibrary={() => forceRevealLibraryRef.current?.()}
         />
       ) : null}
       </div>
