@@ -1,27 +1,87 @@
 [
   {
-    "id": "a-travelers-needs-2024",
-    "image": "/loading-library/posters/a-travelers-needs-2024.jpg",
-    "title": "A Traveler's Needs",
-    "year": 2024
+    "id": "the-godfather-1972",
+    "image": "/loading-library/posters/the-godfather-1972.jpg",
+    "title": "The Godfather",
+    "year": 1972
   },
   {
-    "id": "amelie-2001",
-    "image": "/loading-library/posters/amelie-2001.jpg",
-    "title": "Amélie",
-    "year": 2001
+    "id": "inception-2010",
+    "image": "/loading-library/posters/inception-2010.jpg",
+    "title": "Inception",
+    "year": 2010
   },
   {
-    "id": "american-beauty-1999",
-    "image": "/loading-library/posters/american-beauty-1999.jpg",
-    "title": "American Beauty",
+    "id": "pulp-fiction-1994",
+    "image": "/loading-library/posters/pulp-fiction-1994.jpg",
+    "title": "Pulp Fiction",
+    "year": 1994
+  },
+  {
+    "id": "parasite-2019",
+    "image": "/loading-library/posters/parasite-2019.jpg",
+    "title": "Parasite",
+    "year": 2019
+  },
+  {
+    "id": "blade-runner-1982",
+    "image": "/loading-library/posters/blade-runner-1982.jpg",
+    "title": "Blade Runner",
+    "year": 1982
+  },
+  {
+    "id": "the-dark-knight-2008",
+    "image": "/loading-library/posters/the-dark-knight-2008.jpg",
+    "title": "The Dark Knight",
+    "year": 2008
+  },
+  {
+    "id": "mad-max-fury-road-2015",
+    "image": "/loading-library/posters/mad-max-fury-road-2015.jpg",
+    "title": "Mad Max- Fury Road",
+    "year": 2015
+  },
+  {
+    "id": "fight-club-1999",
+    "image": "/loading-library/posters/fight-club-1999.jpg",
+    "title": "Fight Club",
     "year": 1999
   },
   {
-    "id": "american-history-x-1998",
-    "image": "/loading-library/posters/american-history-x-1998.jpg",
-    "title": "American History X",
-    "year": 1998
+    "id": "schindler-s-list-1993",
+    "image": "/loading-library/posters/schindler-s-list-1993.jpg",
+    "title": "Schindler's List",
+    "year": 1993
+  },
+  {
+    "id": "forrest-gump-1994",
+    "image": "/loading-library/posters/forrest-gump-1994.jpg",
+    "title": "Forrest Gump",
+    "year": 1994
+  },
+  {
+    "id": "the-matrix-1999",
+    "image": "/loading-library/posters/the-matrix-1999.jpg",
+    "title": "The Matrix",
+    "year": 1999
+  },
+  {
+    "id": "a-clockwork-orange-1971",
+    "image": "/loading-library/posters/a-clockwork-orange-1971.jpg",
+    "title": "A Clockwork Orange",
+    "year": 1971
+  },
+  {
+    "id": "alien-1979",
+    "image": "/loading-library/posters/alien-1979.jpg",
+    "title": "Alien",
+    "year": 1979
+  },
+  {
+    "id": "all-quiet-on-the-western-front-2022",
+    "image": "/loading-library/posters/all-quiet-on-the-western-front-2022.jpg",
+    "title": "All Quiet on the Western Front",
+    "year": 2022
   },
   {
     "id": "anatomy-of-a-murder-1959",
@@ -30,16 +90,28 @@
     "year": 1959
   },
   {
-    "id": "exit-8-2025",
-    "image": "/loading-library/posters/exit-8-2025.jpg",
-    "title": "Exit 8",
-    "year": 2025
+    "id": "apocalypse-now-1979",
+    "image": "/loading-library/posters/apocalypse-now-1979.jpg",
+    "title": "Apocalypse Now",
+    "year": 1979
   },
   {
-    "id": "her-2013",
-   "image": "/loading-library/posters/her-2013.jpg",
-    "title": "Her",
-    "year": 2013
+    "id": "back-to-the-future-1985",
+    "image": "/loading-library/posters/back-to-the-future-1985.jpg",
+    "title": "Back to the Future",
+    "year": 1985
+  },
+  {
+    "id": "casablanca-1943",
+    "image": "/loading-library/posters/casablanca-1943.jpg",
+    "title": "Casablanca",
+    "year": 1943
+  },
+  {
+    "id": "jaws-1975",
+    "image": "/loading-library/posters/jaws-1975.jpg",
+    "title": "Jaws",
+    "year": 1975
   },
   {
     "id": "metropolis-1927",
@@ -48,15 +120,63 @@
     "year": 1927
   },
   {
-    "id": "moonlight-2016",
-    "image": "/loading-library/posters/moonlight-2016.jpg",
-    "title": "Moonlight",
-    "year": 2016
+    "id": "psycho-1960",
+    "image": "/loading-library/posters/psycho-1960.jpg",
+    "title": "Psycho",
+    "year": 1960
   },
   {
-    "id": "nocturnes-2024",
-    "image": "/loading-library/posters/nocturnes-2024.jpg",
-    "title": "Nocturnes",
-    "year": 2024
+    "id": "raiders-of-the-lost-ark-1981",
+    "image": "/loading-library/posters/raiders-of-the-lost-ark-1981.jpg",
+    "title": "Raiders of the Lost Ark",
+    "year": 1981
+  },
+  {
+    "id": "rosemary-s-baby-1968",
+    "image": "/loading-library/posters/rosemary-s-baby-1968.jpg",
+    "title": "Rosemary's Baby",
+    "year": 1968
+  },
+  {
+    "id": "the-silence-of-the-lambs-1991",
+    "image": "/loading-library/posters/the-silence-of-the-lambs-1991.jpg",
+    "title": "The Silence of the Lambs",
+    "year": 1991
+  },
+  {
+    "id": "the-exorcist-1973",
+    "image": "/loading-library/posters/the-exorcist-1973.jpg",
+    "title": "The Exorcist",
+    "year": 1973
+  },
+  {
+    "id": "trainspotting-1996",
+    "image": "/loading-library/posters/trainspotting-1996.jpg",
+    "title": "Trainspotting",
+    "year": 1996
+  },
+  {
+    "id": "the-thing-1982",
+    "image": "/loading-library/posters/the-thing-1982.jpg",
+    "title": "The Thing",
+    "year": 1982
+  },
+  {
+    "id": "star-wars-episode-iv-a-new-hope-1977",
+    "image": "/loading-library/posters/star-wars-episode-iv-a-new-hope-1977.jpg",
+    "title": "Star Wars: Episode IV - A New Hope",
+    "year": 1977
+  },
+  {
+    "id": "incendies-2010",
+    "image": "/loading-library/posters/incendies-2010.jpg",
+    "title": "Incendies",
+    "year": 2010
+  },
+  {
+    "id": "vertigo-1958",
+    "image": "/loading-library/posters/vertigo-1958.jpg",
+    "title": "Vertigo",
+    "year": 1958
   }
 ]

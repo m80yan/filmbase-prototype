@@ -1,0 +1,81 @@
+import React, { useEffect, useRef, useState } from 'react';
+
+type LoadingWallPosterCellProps = {
+  src: string;
+  width: number;
+  height: number;
+  loading?: 'eager' | 'lazy';
+  glowEnabled: boolean;
+  onImageLoad?: () => void;
+};
+
+/**
+ * Loading 墙单张海报：后层模糊副本可溢出槽位；仅前层裁切海报本体。
+ *
+ * @param props 尺寸、URL 与发光开关
+ */
+export function LoadingWallPosterCell({
+  src,
+  width,
+  height,
+  loading = 'lazy',
+  glowEnabled,
+  onImageLoad,
+}: LoadingWallPosterCellProps) {
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [isInView, setIsInView] = useState(true);
+
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root || !glowEnabled) {
+      setIsInView(false);
+      return;
+    }
+    const io = new IntersectionObserver(
+      ([entry]) => {
+        setIsInView(entry?.isIntersecting ?? false);
+      },
+      { root: null, rootMargin: '160px 0px', threshold: 0 },
+    );
+    io.observe(root);
+    return () => io.disconnect();
+  }, [glowEnabled]);
+
+  const showGlowLayer = glowEnabled && isInView;
+
+  return (
+    <div
+      ref={rootRef}
+      className="loading-wall-poster-cell relative shrink-0"
+      style={{ width, height }}
+    >
+      <div className="loading-wall-poster__stack">
+        {showGlowLayer ? (
+          <img
+            draggable={false}
+            src={src}
+            alt=""
+            aria-hidden="true"
+            width={width}
+            height={height}
+            className="loading-wall-poster__glow"
+            decoding="async"
+          />
+        ) : null}
+        <div className="loading-wall-poster__front-wrap shadow-2xl">
+          <img
+            draggable={false}
+            src={src}
+            alt=""
+            width={width}
+            height={height}
+            className="loading-wall-poster__front h-full w-full object-cover"
+            decoding="async"
+            loading={loading}
+            onLoad={onImageLoad}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}

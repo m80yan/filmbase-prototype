@@ -4,7 +4,6 @@ import {
   Star, 
   Film,
   Filter,
-  Settings,
   Check,
   X,
   Upload,
@@ -25,6 +24,7 @@ import {
   deletePublicMovie,
   loadPublicMovieDetails,
   loadPublicMovies,
+  signPosterStoragePaths,
   migrateLocalStorageOnce,
   migrateSavedMoviesToPublic,
   subscribeToPublicMovies,
@@ -35,13 +35,22 @@ import {
   upsertPublicMovie,
 } from './lib/filmbaseSupabase';
 import {
-  decideStartupView,
   LIBRARY_STARTUP_BLOCK_BUDGET_MS,
+  nextHydrationFrame,
   readCachedPublicLibrary,
   writeCachedPublicLibrary,
 } from './lib/libraryStartup';
-import { LibraryLoadingStagedCopy } from './components/LibraryLoadingStagedCopy';
-import { LibraryLoadingShowcase } from './components/LibraryLoadingShowcase';
+import { canSignPoster, nextSignAttempt, posterFrameMode, POSTER_SIGN_ATTEMPT_LIMIT } from './lib/posterFrameState';
+import { PosterFrame } from './components/PosterFrame';
+import { LibraryLoadingWall } from './components/LibraryLoadingWall';
+import type { LibraryLoadingWallPoster } from './lib/libraryLoadingWallPosters';
+import { useLoadingPosterGlowSettings } from './lib/loadingPosterGlowSettings';
+import {
+  buildLoadingWallPostersFromMovies,
+  loadingWallPostersShuffleKey,
+} from './lib/libraryLoadingWallPosters';
+import { SidebarSectionLabelShimmer } from './components/SidebarSectionLabelShimmer';
+import { FlipboardCounter } from './components/FlipboardCounter';
 import { ClearSearchButton } from './components/ClearSearchButton';
 import GenreSidebarItem, { GENRE_HOVER_ICON_SLUGS } from './components/GenreSidebarItem';
 import {
@@ -1126,10 +1135,6 @@ function posterSizeLevelArraysEqual(a: readonly number[], b: readonly number[]):
   return a.length === b.length && a.every((value, index) => value === b[index]);
 }
 
-/** 片库加载叠层：底层静态胶片。 */
-const LIBRARY_LOADING_FILM_BASE_SRC = '/icons/library-loading-film-base.svg';
-/** 片库加载叠层：上层旋转卷轴。 */
-const LIBRARY_LOADING_REEL_SRC = '/icons/library-loading-reel.svg';
 /** 片库加载音：与 Library hydration 加载态同生命周期。 */
 const LIBRARY_LOADING_SOUND_SRC = '/sounds/library-ready.mp3';
 /** 预览交互禁用提示音：例如 Z 缩放无可用区间时播放（`public/sounds/ui-disabled.mp3`）。 */
@@ -1176,6 +1181,8 @@ const FILMBASE_SIDEBAR_AUTO_COLLAPSE_AT_WIDTH_PX = 1024;
 
 /** 片库 hydrate 后侧栏 Genre / Year / My Rating 淡入与高度展开动画时长（ms）。 */
 const SIDEBAR_FILTER_SECTION_REVEAL_MS = 210;
+/** hydrate 后筛选标题 chevron 由 `>` 旋至向下的动画时长（ms）。 */
+const SIDEBAR_FILTER_CHEVRON_ROTATE_MS = 320;
 
 /**
  * List 表头叠层高度（`py-4` + `min-h-5` 列标题行，px），与行滚动区 `padding-top` 一致。
@@ -1871,64 +1878,131 @@ export default function App() {
     originX: number;
     originY: number;
   } | null>(null);
-  const [movies, setMovies] = useState<Movie[]>(() => {
-    return decideStartupView({
-      elapsedMs: 0,
-      budgetMs: LIBRARY_STARTUP_BLOCK_BUDGET_MS,
-      liveMovies: null,
-      cachedMovies: readCachedPublicLibrary(),
-      seedMovies: seedLibraryMovies(),
-    }).movies;
-  });
+  const [movies, setMovies] = useState<Movie[]>(() => readCachedPublicLibrary() ?? seedLibraryMovies());
   /** 供 Add Movie 去重等逻辑读取最新 `movies`，避免闭包陈旧。 */
   const moviesRef = useRef<Movie[]>(movies);
   moviesRef.current = movies;
 
   const supabaseRef = useRef<ReturnType<typeof getSupabaseClient> | null>(null);
   const supabaseUidRef = useRef<string | null>(null);
-  const hasHydratedRef = useRef(false);
+  /** Supabase 片库引导只跑一次；reveal 计时每次挂载都会重新调度。 */
+  const libraryBootstrapStartedRef = useRef(false);
   const detailsRequestedRef = useRef(new Set<string>());
 
   /**
-   * Storage 海报 signed URL 可能过期（1h TTL）；筛选/懒加载可能在过期后才触发请求。
-   * 对同一 `(movieId, storagePath)` 仅重签一次，避免无限重试循环。
+   * 视口内海报攒成一批再签名。登录未完成时只排队，不增加失败次数。
    */
-  const posterResignAttemptedRef = useRef<Set<string>>(new Set());
+  const posterAuthReadyRef = useRef(false);
+  const posterSignAttemptsRef = useRef(new Map<string, number>());
+  const posterSignQueueRef = useRef(new Map<string, string>());
+  const posterSignWaitersRef = useRef(new Map<string, Array<(url: string | null) => void>>());
+  const posterSignTimerRef = useRef<number | null>(null);
+  const flushPosterSignsRef = useRef<() => void>(() => {});
+
+  const applySignedPoster = useCallback((movieId: string, storagePath: string, signedUrl: string) => {
+    const joiner = signedUrl.includes('?') ? '&' : '?';
+    const nextUrl = `${signedUrl}${joiner}v=${encodeURIComponent(String(Date.now()))}`;
+    setMovies((prev) =>
+      prev.map((movie) =>
+        movie.id === movieId ? { ...movie, posterUrl: nextUrl, posterStoragePath: storagePath } : movie,
+      ),
+    );
+    setSelectedMovie((prev) =>
+      prev?.id === movieId ? { ...prev, posterUrl: nextUrl, posterStoragePath: storagePath } : prev,
+    );
+    setPosterPreviewMovie((prev) =>
+      prev?.id === movieId ? { ...prev, posterUrl: nextUrl, posterStoragePath: storagePath } : prev,
+    );
+    setPosterSignFailedIds((prev) => {
+      if (!prev.has(movieId)) return prev;
+      const next = new Set(prev);
+      next.delete(movieId);
+      return next;
+    });
+    return nextUrl;
+  }, []);
+
+  const flushPosterSigns = useCallback(() => {
+    if (!posterAuthReadyRef.current) return;
+    const supabase = supabaseRef.current;
+    if (!supabase) return;
+    const batch = [...posterSignQueueRef.current.entries()].filter(([movieId]) =>
+      canSignPoster(posterSignAttemptsRef.current.get(movieId) ?? 0, true),
+    );
+    for (const [movieId] of batch) posterSignQueueRef.current.delete(movieId);
+    if (batch.length === 0) return;
+    for (const [movieId] of batch) {
+      posterSignAttemptsRef.current.set(
+        movieId,
+        nextSignAttempt(posterSignAttemptsRef.current.get(movieId) ?? 0, true, true),
+      );
+    }
+    void signPosterStoragePaths(
+      supabase,
+      batch.map(([, storagePath]) => storagePath),
+    )
+      .then((signed) => {
+        for (const [movieId, storagePath] of batch) {
+          const url = signed.get(storagePath);
+          const waiters = posterSignWaitersRef.current.get(movieId) ?? [];
+          posterSignWaitersRef.current.delete(movieId);
+          if (url) {
+            const nextUrl = applySignedPoster(movieId, storagePath, url);
+            waiters.forEach((resolve) => resolve(nextUrl));
+            continue;
+          }
+          const attempts = posterSignAttemptsRef.current.get(movieId) ?? 0;
+          if (attempts < POSTER_SIGN_ATTEMPT_LIMIT) {
+            posterSignQueueRef.current.set(movieId, storagePath);
+            posterSignWaitersRef.current.set(movieId, waiters);
+            window.setTimeout(() => flushPosterSignsRef.current(), 400 * attempts);
+            continue;
+          }
+          setPosterSignFailedIds((prev) => new Set(prev).add(movieId));
+          waiters.forEach((resolve) => resolve(null));
+        }
+      })
+      .catch(() => {
+        for (const [movieId, storagePath] of batch) {
+          const waiters = posterSignWaitersRef.current.get(movieId) ?? [];
+          posterSignWaitersRef.current.delete(movieId);
+          const attempts = posterSignAttemptsRef.current.get(movieId) ?? 0;
+          if (attempts < POSTER_SIGN_ATTEMPT_LIMIT) {
+            posterSignQueueRef.current.set(movieId, storagePath);
+            posterSignWaitersRef.current.set(movieId, waiters);
+            continue;
+          }
+          setPosterSignFailedIds((prev) => new Set(prev).add(movieId));
+          waiters.forEach((resolve) => resolve(null));
+        }
+        window.setTimeout(() => flushPosterSignsRef.current(), 400);
+      });
+  }, [applySignedPoster]);
+  flushPosterSignsRef.current = flushPosterSigns;
+
   const refreshPosterSignedUrlOnce = useCallback(
-    async (movieId: string, storagePath: string): Promise<string | null> => {
-      const sp = storagePath.trim();
-      if (!sp) return null;
-      const supabase = supabaseRef.current;
-      if (!supabase) return null;
-
-      const attemptKey = `${movieId}::${sp}`;
-      if (posterResignAttemptedRef.current.has(attemptKey)) return null;
-      posterResignAttemptedRef.current.add(attemptKey);
-
-      const SIGNED_URL_TTL_SECONDS = 60 * 60;
-      const { data, error } = await supabase.storage
-        .from('filmbase-posters')
-        .createSignedUrl(sp, SIGNED_URL_TTL_SECONDS);
-      if (error) return null;
-      const signedUrl = data?.signedUrl;
-      if (!signedUrl || !signedUrl.trim()) return null;
-
-      const joiner = signedUrl.includes('?') ? '&' : '?';
-      const nextUrl = `${signedUrl}${joiner}v=${encodeURIComponent(String(Date.now()))}`;
-
-      setMovies((prev) =>
-        prev.map((m) => (m.id === movieId ? { ...m, posterUrl: nextUrl, posterStoragePath: sp } : m)),
-      );
-      setSelectedMovie((prev) =>
-        prev?.id === movieId ? { ...prev, posterUrl: nextUrl, posterStoragePath: sp } : prev,
-      );
-      setPosterPreviewMovie((prev) =>
-        prev?.id === movieId ? { ...prev, posterUrl: nextUrl, posterStoragePath: sp } : prev,
-      );
-
-      return nextUrl;
+    (movieId: string, storagePath: string): Promise<string | null> => {
+      const storage = storagePath.trim();
+      if (!storage) return Promise.resolve(null);
+      const attempts = posterSignAttemptsRef.current.get(movieId) ?? 0;
+      if (posterAuthReadyRef.current && !canSignPoster(attempts, true)) {
+        setPosterSignFailedIds((prev) => new Set(prev).add(movieId));
+        return Promise.resolve(null);
+      }
+      return new Promise((resolve) => {
+        const waiters = posterSignWaitersRef.current.get(movieId) ?? [];
+        waiters.push(resolve);
+        posterSignWaitersRef.current.set(movieId, waiters);
+        posterSignQueueRef.current.set(movieId, storage);
+        if (!posterAuthReadyRef.current) return;
+        if (posterSignTimerRef.current !== null) window.clearTimeout(posterSignTimerRef.current);
+        posterSignTimerRef.current = window.setTimeout(() => {
+          posterSignTimerRef.current = null;
+          flushPosterSigns();
+        }, 40);
+      });
     },
-    [],
+    [flushPosterSigns],
   );
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -1950,19 +2024,11 @@ export default function App() {
   const [previewLayoutTick, setPreviewLayoutTick] = useState(0);
   /** 海报预览 Fit↔最大刻度 滑块：按下/拖动中为 true（禁用时不用 pressed 图）。 */
   const [isPreviewZoomSliderPressed, setIsPreviewZoomSliderPressed] = useState(false);
-  const [isMoviesHydrated, setIsMoviesHydrated] = useState(true);
-  /** 共享库尚未返回时的诚实状态；实时数据到达后清空。 */
+  const [isMoviesHydrated, setIsMoviesHydrated] = useState(false);
+  /** 加载态退出后，如果画面不是实时片单，就保留这句说明。 */
   const [posterSignEpoch, setPosterSignEpoch] = useState(0);
-  const [libraryStartupNotice, setLibraryStartupNotice] = useState<string | null>(() =>
-    decideStartupView({
-      elapsedMs: 0,
-      budgetMs: LIBRARY_STARTUP_BLOCK_BUDGET_MS,
-      liveMovies: null,
-      cachedMovies: readCachedPublicLibrary(),
-      seedMovies: seedLibraryMovies(),
-    }).notice,
-  );
-  const [libraryHydratedMovieCount, setLibraryHydratedMovieCount] = useState(0);
+  const [posterSignFailedIds, setPosterSignFailedIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [libraryStartupNotice, setLibraryStartupNotice] = useState<string | null>(null);
   const libraryLoadingAudioRef = useRef<HTMLAudioElement | null>(null);
   const startLibraryLoadingSound = useCallback(() => {
     const audio = libraryLoadingAudioRef.current ?? new Audio(LIBRARY_LOADING_SOUND_SRC);
@@ -2144,6 +2210,18 @@ export default function App() {
   const addMovieImdbUrlInputRef = useRef<HTMLInputElement>(null);
   /** 主片库纵向滚动容器（网格/列表共用），用于 `scrollIntoView` 的滚动祖先与可见区判断。 */
   const mainLibraryScrollRef = useRef<HTMLDivElement>(null);
+  /** 加载墙视口宽 snapshot：`mainPreviewHost` 全宽，3 秒内不跟 resize。 */
+  const [loadingWallContentWidthPx, setLoadingWallContentWidthPx] = useState(0);
+  const [loadingWallPosters, setLoadingWallPosters] = useState<LibraryLoadingWallPoster[]>([]);
+  const loadingWallShuffleKeyRef = useRef<string | null>(null);
+  const holdStartupReveal = false;
+  const holdStartupRevealRef = useRef(false);
+  const isLoadingWallDebugPaused = false;
+  const pauseLibraryStartupRevealRef = useRef<(() => void) | null>(null);
+  const resumeLibraryStartupRevealRef = useRef<(() => void) | null>(null);
+  const forceRevealLibraryRef = useRef<(() => void) | null>(null);
+  const { settings: loadingPosterGlowSettings, cssVars: loadingPosterGlowCssVars } =
+    useLoadingPosterGlowSettings();
   /** Poster View 实际网格宽度，用于只暴露会改变 CSS Grid 布局的海报尺寸刻度。 */
   const posterGridRef = useRef<HTMLDivElement>(null);
   const [listScrollbarMetrics, setListScrollbarMetrics] = useState({
@@ -2657,67 +2735,120 @@ export default function App() {
   }, [deleteMovieConfirm]);
 
   useEffect(() => {
-    if (hasHydratedRef.current) return;
-    hasHydratedRef.current = true;
     const libraryLoadStartedAt = performance.now();
     let unsubscribeRealtime: (() => void) | null = null;
-    let liveApplied = false;
+    let revealed = false;
+    let pendingLive: Movie[] | null = null;
+    let pendingFailed = false;
 
-    const showBudgetFallback = () => {
-      if (liveApplied) return;
-      const decision = decideStartupView({
+    const revealLibrary = () => {
+      if (revealed) return;
+      revealed = true;
+      const frame = nextHydrationFrame({
         elapsedMs: LIBRARY_STARTUP_BLOCK_BUDGET_MS,
         budgetMs: LIBRARY_STARTUP_BLOCK_BUDGET_MS,
-        liveMovies: null,
+        liveMovies: pendingLive,
+        loadFailed: pendingFailed,
         cachedMovies: readCachedPublicLibrary(),
         seedMovies: seedLibraryMovies(),
       });
-      setLibraryStartupNotice(decision.notice);
-    };
-    window.setTimeout(showBudgetFallback, LIBRARY_STARTUP_BLOCK_BUDGET_MS);
-
-    void (async () => {
-      const supabase = getSupabaseClient();
-      supabaseRef.current = supabase;
-      setPosterSignEpoch((epoch) => epoch + 1);
-
-      const uid = await signInAnonymously(supabase);
-      supabaseUidRef.current = uid;
-
-      /**
-       * 历史迁移按 uid 幂等，不挡首屏。失败只记日志。
-       */
-      void migrateLocalStorageOnce(supabase, uid).catch((err) => {
-        console.warn('localStorage → saved migration failed:', err);
-      });
-      void migrateSavedMoviesToPublic(supabase, uid).catch((err) => {
-        console.warn('saved → public migration failed:', err);
-      });
-
-      const publicMovies = await loadPublicMovies(supabase, (completed) => {
-        setLibraryHydratedMovieCount(completed);
-      });
-      const decision = decideStartupView({
-        elapsedMs: performance.now() - libraryLoadStartedAt,
-        budgetMs: LIBRARY_STARTUP_BLOCK_BUDGET_MS,
-        liveMovies: publicMovies,
-        cachedMovies: readCachedPublicLibrary(),
-        seedMovies: seedLibraryMovies(),
-      });
-      if (decision.source === 'live') {
-        liveApplied = true;
-        const sorted = sortMoviesForInitialDisplay(publicMovies);
+      if (pendingLive && pendingLive.length > 0 && frame.movies) {
+        const sorted = sortMoviesForInitialDisplay(frame.movies);
         setMovies(sorted);
         writeCachedPublicLibrary(sorted);
         setLibraryStartupNotice(null);
       } else {
-        setLibraryStartupNotice(decision.notice);
+        if (frame.movies) setMovies(frame.movies);
+        setLibraryStartupNotice(frame.notice);
+        if (pendingFailed) setLibraryActionError('Could not connect to shared library.');
+      }
+      setIsMoviesHydrated(true);
+    };
+
+    let revealRemainingMs = LIBRARY_STARTUP_BLOCK_BUDGET_MS;
+    let revealTimeoutId: ReturnType<typeof setTimeout> | null = null;
+    let revealDeadlineAt: number | null = null;
+
+    const scheduleRevealTimeout = () => {
+      if (revealed) return;
+      if (revealTimeoutId != null) return;
+      revealDeadlineAt = performance.now();
+      revealTimeoutId = window.setTimeout(() => {
+        revealTimeoutId = null;
+        revealDeadlineAt = null;
+        revealLibrary();
+      }, revealRemainingMs);
+    };
+
+    pauseLibraryStartupRevealRef.current = () => {
+      if (revealTimeoutId == null || revealDeadlineAt == null) return;
+      const elapsed = performance.now() - revealDeadlineAt;
+      revealRemainingMs = Math.max(0, revealRemainingMs - elapsed);
+      window.clearTimeout(revealTimeoutId);
+      revealTimeoutId = null;
+      revealDeadlineAt = null;
+    };
+
+    resumeLibraryStartupRevealRef.current = () => {
+      if (holdStartupRevealRef.current) return;
+      if (revealed || revealRemainingMs <= 0) {
+        if (!revealed && revealRemainingMs <= 0) revealLibrary();
+        return;
+      }
+      scheduleRevealTimeout();
+    };
+
+    forceRevealLibraryRef.current = revealLibrary;
+
+    if (!holdStartupRevealRef.current) {
+      scheduleRevealTimeout();
+    }
+
+    if (!libraryBootstrapStartedRef.current) {
+      libraryBootstrapStartedRef.current = true;
+
+    void (async () => {
+      const supabase = getSupabaseClient();
+      supabaseRef.current = supabase;
+
+      const uid = await signInAnonymously(supabase);
+      supabaseUidRef.current = uid;
+      posterAuthReadyRef.current = true;
+      setPosterSignEpoch((epoch) => epoch + 1);
+      flushPosterSignsRef.current();
+
+      /**
+       * 先完成按 uid 幂等的历史迁移，再读公共片单和订阅。
+       * 加载页固定停 3 秒；迁移或片单先完成也不会提前关掉它。
+       */
+      try {
+        await migrateLocalStorageOnce(supabase, uid);
+      } catch (err) {
+        console.warn('localStorage → saved migration failed:', err);
+      }
+      try {
+        await migrateSavedMoviesToPublic(supabase, uid);
+      } catch (err) {
+        console.warn('saved → public migration failed:', err);
+      }
+
+      const publicMovies = await loadPublicMovies(supabase);
+      pendingLive = publicMovies;
+      if (publicMovies.length > 0) {
+        const sorted = sortMoviesForInitialDisplay(publicMovies);
+        writeCachedPublicLibrary(sorted);
+        setMovies(sorted);
+        if (revealed) {
+          setLibraryStartupNotice(null);
+        }
+      } else if (revealed) {
+        setLibraryStartupNotice('Shared library is empty. Showing local films.');
         setLibraryActionError('Could not load shared library; showing local fallback.');
       }
       console.info(
-        `[Library] Loaded ${decision.movies.length} movies in ${(
+        `[Library] Loaded ${publicMovies.length} movies in ${(
           performance.now() - libraryLoadStartedAt
-        ).toFixed(0)} ms${decision.source === 'live' ? '' : ' (local fallback)'}.`,
+        ).toFixed(0)} ms${publicMovies.length > 0 ? '' : ' (local fallback)'}.`,
       );
 
       /**
@@ -2744,29 +2875,58 @@ export default function App() {
       });
     })().catch((err) => {
       console.error('Failed to initialize Supabase:', err);
-      const decision = decideStartupView({
-        elapsedMs: LIBRARY_STARTUP_BLOCK_BUDGET_MS,
-        budgetMs: LIBRARY_STARTUP_BLOCK_BUDGET_MS,
-        liveMovies: null,
-        cachedMovies: readCachedPublicLibrary(),
-        seedMovies: seedLibraryMovies(),
-      });
-      setMovies(decision.movies);
-      setLibraryStartupNotice(
-        'Could not connect to shared library. Showing local films.',
-      );
-      setLibraryActionError('Could not connect to shared library.');
+      pendingFailed = true;
+      if (revealed) {
+        const frame = nextHydrationFrame({
+          elapsedMs: LIBRARY_STARTUP_BLOCK_BUDGET_MS,
+          budgetMs: LIBRARY_STARTUP_BLOCK_BUDGET_MS,
+          liveMovies: null,
+          loadFailed: true,
+          cachedMovies: readCachedPublicLibrary(),
+          seedMovies: seedLibraryMovies(),
+        });
+        if (frame.movies) setMovies(frame.movies);
+        setLibraryStartupNotice(frame.notice);
+        setLibraryActionError('Could not connect to shared library.');
+      }
       console.info(
         `[Library] Initialization stopped after ${(
           performance.now() - libraryLoadStartedAt
         ).toFixed(0)} ms.`,
       );
     });
+    }
 
     return () => {
-      if (unsubscribeRealtime) unsubscribeRealtime();
+      if (revealTimeoutId != null) window.clearTimeout(revealTimeoutId);
     };
   }, []);
+
+  /**
+   * Strict Mode / HMR：主 effect cleanup 会清掉 reveal 定时器；片库未就绪时在此补调度。
+   */
+  useEffect(() => {
+    if (isMoviesHydrated) return;
+    if (holdStartupReveal || isLoadingWallDebugPaused) return;
+    const id = window.setTimeout(() => {
+      resumeLibraryStartupRevealRef.current?.();
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, [isMoviesHydrated, holdStartupReveal, isLoadingWallDebugPaused]);
+
+  useEffect(() => {
+    holdStartupRevealRef.current = holdStartupReveal;
+  }, [holdStartupReveal]);
+
+  /** 调试面板暂停 / 永久持有：同步暂停 3 秒 hydration 计时。 */
+  useEffect(() => {
+    if (isMoviesHydrated) return;
+    if (holdStartupReveal || isLoadingWallDebugPaused) {
+      pauseLibraryStartupRevealRef.current?.();
+      return;
+    }
+    resumeLibraryStartupRevealRef.current?.();
+  }, [holdStartupReveal, isLoadingWallDebugPaused, isMoviesHydrated]);
 
   /** 片库加载期间播放加载音；hydration 完成或 effect cleanup 时立即暂停并归零。 */
   useEffect(() => {
@@ -2774,10 +2934,20 @@ export default function App() {
       stopLibraryLoadingSound();
       return;
     }
+    if (holdStartupReveal || isLoadingWallDebugPaused) {
+      stopLibraryLoadingSound();
+      return;
+    }
 
     startLibraryLoadingSound();
     return stopLibraryLoadingSound;
-  }, [isMoviesHydrated, startLibraryLoadingSound, stopLibraryLoadingSound]);
+  }, [
+    isMoviesHydrated,
+    holdStartupReveal,
+    isLoadingWallDebugPaused,
+    startLibraryLoadingSound,
+    stopLibraryLoadingSound,
+  ]);
 
   useEffect(() => {
     if (!selectedMovie && trailerIframeRef.current) {
@@ -4912,6 +5082,37 @@ export default function App() {
     selectedRatings.length === 0 &&
     !searchQuery;
 
+  /** 侧栏 All Films 计数：默认态为全库，带筛选刷新时为 `filteredMovies.length`。 */
+  const sidebarAllFilmsSettledCount = isAllFilmsDefaultView ? movies.length : filteredMovies.length;
+  const shouldShowSidebarAllFilmsCount =
+    !isRecentlyAddedFilter &&
+    (!isMoviesHydrated || isAllFilmsDefaultView || activeFilterCount > 0);
+
+  useLayoutEffect(() => {
+    if (isMoviesHydrated) {
+      setLoadingWallContentWidthPx(0);
+      return;
+    }
+    if (loadingWallContentWidthPx > 0) return;
+    const host = mainPreviewHostRef.current;
+    if (!host) return;
+    const nextWidth = host.clientWidth;
+    if (nextWidth > 0) setLoadingWallContentWidthPx(nextWidth);
+  }, [isMoviesHydrated, loadingWallContentWidthPx, isSidebarOpen, windowMode, floatingShellSizePx.w]);
+
+  useEffect(() => {
+    if (isMoviesHydrated) {
+      loadingWallShuffleKeyRef.current = null;
+      setLoadingWallPosters([]);
+      return;
+    }
+    const shuffleKey = loadingWallPostersShuffleKey(movies);
+    if (shuffleKey.length === 0) return;
+    if (shuffleKey === loadingWallShuffleKeyRef.current) return;
+    loadingWallShuffleKeyRef.current = shuffleKey;
+    setLoadingWallPosters(buildLoadingWallPostersFromMovies(movies));
+  }, [isMoviesHydrated, movies]);
+
   const posterPreviewLayout = useMemo(() => {
     if (!isPosterPreviewOpen || !previewNaturalSize) return null;
     const host = mainPreviewHostRef.current?.getBoundingClientRect();
@@ -5220,9 +5421,17 @@ export default function App() {
       : isAddModalOpen
         ? 'Finish Add Film first'
         : null;
-  const isLibraryToolbarLocked = mainLibraryToolbarLockReason != null;
+  const isLibraryStartupToolbarLocked = !isMoviesHydrated;
+  const isSidebarToggleDisabled = isBackgroundInert || isLibraryStartupToolbarLocked;
+  const isLibraryToolbarLocked =
+    mainLibraryToolbarLockReason != null || isLibraryStartupToolbarLocked;
+  /** 加载期仅锁定 Grid/List/编辑/海报尺，Add Film 仍可用。 */
+  const libraryToolbarLockTooltip = isLibraryStartupToolbarLocked
+    ? 'Library loading'
+    : mainLibraryToolbarLockReason;
   /** 编辑库（含删除入口）期间禁用 Add Movie，避免与删片流程并行。 */
-  const isAddMovieToolbarDisabled = isLibraryToolbarLocked || isEditing;
+  const isAddMovieToolbarDisabled =
+    mainLibraryToolbarLockReason != null || isEditing;
   /**
    * 主片库滚动容器是否在叠层打开时改为 overflow-hidden。
    * 预告片/海报预览叠层已在宿主上拦截 wheel；改 overflow 会使 List View `scrollTop` 归零。
@@ -5844,12 +6053,19 @@ export default function App() {
         </div>
         <button
           type="button"
-          onClick={() => setIsSidebarOpen(!isSidebarOpen)}
-          className={`group/togglesidebar relative cursor-default p-1.5 rounded-md text-white/40 hover:text-white hover:bg-white/5 ${
-            isFullscreenLayout ? '' : 'transition-colors'
-          } ${isBackgroundInert ? 'pointer-events-none opacity-[0.375]' : ''}`}
-          disabled={isBackgroundInert}
-          title="Toggle Sidebar"
+          onClick={() => {
+            if (isSidebarToggleDisabled) return;
+            setIsSidebarOpen(!isSidebarOpen);
+          }}
+          className={`group/togglesidebar relative p-1.5 rounded-md ${
+            isSidebarToggleDisabled
+              ? 'cursor-not-allowed hover:bg-transparent'
+              : 'cursor-default text-white/40 hover:text-white hover:bg-white/5'
+          } ${isFullscreenLayout ? '' : 'transition-colors'}`}
+          disabled={isSidebarToggleDisabled}
+          tabIndex={isSidebarToggleDisabled ? -1 : 0}
+          aria-disabled={isSidebarToggleDisabled}
+          title={isLibraryStartupToolbarLocked ? 'Library loading' : 'Toggle Sidebar'}
           aria-label="Toggle sidebar"
           style={
             isFullscreenLayout
@@ -5868,7 +6084,11 @@ export default function App() {
             alt=""
             width={20}
             height={20}
-            className="pointer-events-none block h-[20px] w-[20px] opacity-100 transition-opacity group-hover/togglesidebar:opacity-0"
+            className={`pointer-events-none block h-[20px] w-[20px] transition-opacity ${
+              isSidebarToggleDisabled
+                ? 'opacity-[0.375]'
+                : 'opacity-100 group-hover/togglesidebar:opacity-0'
+            }`}
             decoding="async"
             aria-hidden
           />
@@ -5877,7 +6097,11 @@ export default function App() {
             alt=""
             width={20}
             height={20}
-            className="pointer-events-none absolute left-1/2 top-1/2 h-[20px] w-[20px] -translate-x-1/2 -translate-y-1/2 opacity-0 transition-opacity group-hover/togglesidebar:opacity-100"
+            className={`pointer-events-none absolute left-1/2 top-1/2 h-[20px] w-[20px] -translate-x-1/2 -translate-y-1/2 transition-opacity ${
+              isSidebarToggleDisabled
+                ? 'opacity-0'
+                : 'opacity-0 group-hover/togglesidebar:opacity-100'
+            }`}
             decoding="async"
             aria-hidden
           />
@@ -5976,11 +6200,19 @@ export default function App() {
                 style={{ opacity: isMoviesHydrated ? 1 : 0.45, transition: `opacity ${SIDEBAR_FILTER_SECTION_REVEAL_MS}ms ease-out` }}
                 className="sticky top-0 z-30 flex h-6 w-[198px] items-center justify-between pl-2.5 pr-2 text-[12px] font-bold text-white/40 uppercase tracking-wider mb-1.5 group bg-[var(--film-sidebar-bg)] hover:text-white/60 transition-colors disabled:cursor-default"
               >
-                <span>Genre</span>
+                {!isMoviesHydrated ? (
+                  <SidebarSectionLabelShimmer label="Genre" />
+                ) : (
+                  <span>Genre</span>
+                )}
                 <motion.div
                   className={`shrink-0 ${isBackgroundInert ? 'opacity-[0.375]' : ''}`}
+                  initial={{ rotate: 0 }}
                   animate={{ rotate: isSidebarDynamicFilterExpanded('genre') ? 90 : 0 }}
-                  transition={{ duration: SIDEBAR_FILTER_SECTION_REVEAL_MS / 1000, ease: 'easeOut' }}
+                  transition={{
+                    duration: SIDEBAR_FILTER_CHEVRON_ROTATE_MS / 1000,
+                    ease: [0.33, 1, 0.25, 1],
+                  }}
                 >
                   <ChevronRight size={16} strokeWidth={2.5} />
                 </motion.div>
@@ -6083,11 +6315,19 @@ export default function App() {
                 style={{ opacity: isMoviesHydrated ? 1 : 0.45, transition: `opacity ${SIDEBAR_FILTER_SECTION_REVEAL_MS}ms ease-out` }}
                 className="sticky top-0 z-10 flex h-6 w-[198px] items-center justify-between pl-2.5 pr-2 text-[12px] font-bold text-white/40 uppercase tracking-wider mb-1.5 group bg-[var(--film-sidebar-bg)] hover:text-white/60 transition-colors disabled:cursor-default"
               >
-                <span>Year</span>
+                {!isMoviesHydrated ? (
+                  <SidebarSectionLabelShimmer label="Year" />
+                ) : (
+                  <span>Year</span>
+                )}
                 <motion.div
                   className={`shrink-0 ${isBackgroundInert ? 'opacity-[0.375]' : ''}`}
+                  initial={{ rotate: 0 }}
                   animate={{ rotate: isSidebarDynamicFilterExpanded('year') ? 90 : 0 }}
-                  transition={{ duration: SIDEBAR_FILTER_SECTION_REVEAL_MS / 1000, ease: 'easeOut' }}
+                  transition={{
+                    duration: SIDEBAR_FILTER_CHEVRON_ROTATE_MS / 1000,
+                    ease: [0.33, 1, 0.25, 1],
+                  }}
                 >
                   <ChevronRight size={16} strokeWidth={2.5} />
                 </motion.div>
@@ -6145,11 +6385,19 @@ export default function App() {
                 style={{ opacity: isMoviesHydrated ? 1 : 0.45, transition: `opacity ${SIDEBAR_FILTER_SECTION_REVEAL_MS}ms ease-out` }}
                 className="sticky top-0 z-10 flex h-6 w-[198px] items-center justify-between pl-2.5 pr-2 text-[12px] font-bold text-white/40 uppercase tracking-wider mb-1.5 group bg-[var(--film-sidebar-bg)] hover:text-white/60 transition-colors disabled:cursor-default"
               >
-                <span>My Rating</span>
+                {!isMoviesHydrated ? (
+                  <SidebarSectionLabelShimmer label="My Rating" />
+                ) : (
+                  <span>My Rating</span>
+                )}
                 <motion.div
                   className={`shrink-0 ${isBackgroundInert ? 'opacity-[0.375]' : ''}`}
+                  initial={{ rotate: 0 }}
                   animate={{ rotate: isSidebarDynamicFilterExpanded('ratings') ? 90 : 0 }}
-                  transition={{ duration: SIDEBAR_FILTER_SECTION_REVEAL_MS / 1000, ease: 'easeOut' }}
+                  transition={{
+                    duration: SIDEBAR_FILTER_CHEVRON_ROTATE_MS / 1000,
+                    ease: [0.33, 1, 0.25, 1],
+                  }}
                 >
                   <ChevronRight size={16} strokeWidth={2.5} />
                 </motion.div>
@@ -6214,9 +6462,13 @@ export default function App() {
                 </span>
                 <span className="min-w-0 flex-1 text-left">All Films</span>
               </span>
-              {isAllFilmsDefaultView ? (
+              {shouldShowSidebarAllFilmsCount ? (
                 <span className="col-start-2 flex h-full items-center justify-center text-center leading-none">
-                  {isMoviesHydrated ? movies.length : libraryHydratedMovieCount}
+                  {!isMoviesHydrated ? (
+                    <FlipboardCounter value={null} />
+                  ) : (
+                    sidebarAllFilmsSettledCount
+                  )}
                 </span>
               ) : null}
             </span>
@@ -6640,7 +6892,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => handleLibraryViewModeChange('grid')}
-                    title={mainLibraryToolbarLockReason ?? 'Grid view'}
+                    title={libraryToolbarLockTooltip ?? 'Grid view'}
                     aria-label="Grid view"
                     aria-pressed={viewMode === 'grid'}
                     disabled={isLibraryToolbarLocked}
@@ -6673,7 +6925,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => handleLibraryViewModeChange('list')}
-                    title={mainLibraryToolbarLockReason ?? 'List view'}
+                    title={libraryToolbarLockTooltip ?? 'List view'}
                     aria-label="List view"
                     aria-pressed={viewMode === 'list'}
                     disabled={isLibraryToolbarLocked}
@@ -6932,7 +7184,7 @@ export default function App() {
                           ? 'bg-[#EA9794] text-black hover:bg-[#E08A87]'
                           : 'text-white/40 hover:text-white hover:bg-white/5'
                     }`}
-                    title={mainLibraryToolbarLockReason ?? 'Edit Library'}
+                    title={libraryToolbarLockTooltip ?? 'Edit Library'}
                   >
                     <span className="relative block h-[20px] w-[20px] shrink-0">
                       {isLibraryToolbarLocked ? (
@@ -7066,53 +7318,42 @@ export default function App() {
           ref={mainPreviewHostRef}
           className="relative flex-1 min-h-0 overflow-hidden"
         >
+          {!isMoviesHydrated ? (
+            <LibraryLoadingWall
+              className="absolute inset-0 z-[1]"
+              posters={loadingWallPosters}
+              contentWidthPx={loadingWallContentWidthPx}
+              posterSizePx={posterSize}
+              glowCssVars={loadingPosterGlowCssVars}
+              glowEnabled={loadingPosterGlowSettings.glowEnabled}
+              glowInteractionPreview="resting"
+              isEmbeddedInIframe={detectEmbeddedInIframe()}
+            />
+          ) : null}
           <div
             ref={!isListViewRowsScrollSplit ? mainLibraryScrollRef : undefined}
             inert={isBackgroundInert ? true : undefined}
             className={`${
               isListViewRowsScrollSplit
                 ? 'flex h-full min-h-0 flex-col overflow-hidden overflow-x-hidden'
-                : `filmbase-scrollbar h-full min-h-0 overflow-x-hidden [scrollbar-gutter:stable] ${isMainLibraryScrollOverflowLocked ? 'overflow-hidden' : 'overflow-y-auto'}`
-            } ${isBackgroundInert ? 'pointer-events-none cursor-default' : ''}`}
+                : `filmbase-scrollbar h-full min-h-0 overflow-x-hidden [scrollbar-gutter:stable] ${
+                    isMainLibraryScrollOverflowLocked || isLibraryStartupToolbarLocked
+                      ? 'overflow-hidden'
+                      : 'overflow-y-auto'
+                  }`
+            } ${isBackgroundInert ? 'pointer-events-none cursor-default' : ''} ${
+              !isMoviesHydrated ? 'pointer-events-none invisible h-0 overflow-hidden' : ''
+            }`}
           >
         {/* Content area — vertical padding off while poster preview / 预告片 overlay 打开 */}
         <div
           className={
-            !isMoviesHydrated
-              ? `flex min-h-full flex-col pb-8 ${viewMode === 'list' ? 'pt-0 px-0' : 'pt-4 px-8'}`
-              : isListViewRowsScrollSplit
-                ? 'flex h-full min-h-0 flex-col px-0 pt-0 pb-0'
-                : `pb-8 ${viewMode === 'list' ? 'pt-0 px-0' : 'pt-4 px-8'}`
+            isListViewRowsScrollSplit
+              ? 'flex h-full min-h-0 flex-col px-0 pt-0 pb-0'
+              : `pb-8 ${viewMode === 'list' ? 'pt-0 px-0' : 'pt-4 px-8'}`
           }
         >
-          {!isMoviesHydrated ? (
-            <div className="flex min-h-0 flex-1 flex-col items-center justify-center text-white/35">
-              <div className="flex flex-col items-center gap-3">
-                <div className="relative h-8 w-8 shrink-0" aria-hidden>
-                  <img draggable={false}
-                    src={LIBRARY_LOADING_FILM_BASE_SRC}
-                    alt=""
-                    width={32}
-                    height={32}
-                    className="absolute inset-0 h-full w-full object-contain pointer-events-none"
-                    decoding="async"
-                  />
-                  <img draggable={false}
-                    src={LIBRARY_LOADING_REEL_SRC}
-                    alt=""
-                    width={32}
-                    height={32}
-                    className="absolute inset-0 h-full w-full object-contain pointer-events-none animate-spin"
-                    decoding="async"
-                  />
-                </div>
-                <LibraryLoadingStagedCopy />
-              </div>
-              <div className="mt-[80px] w-full flex flex-col items-center">
-                <LibraryLoadingShowcase />
-              </div>
-            </div>
-          ) : (
+          {isMoviesHydrated ? (
             <>
           {isListViewRowsScrollSplit ? (
             <div className="filmbase-list-view-layered relative flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -7355,6 +7596,7 @@ export default function App() {
                   }
                   onRefreshPosterSignedUrl={refreshPosterSignedUrlOnce}
                   posterSignEpoch={posterSignEpoch}
+                  posterSignFailed={posterSignFailedIds.has(movie.id)}
                 />
               ))}
             </motion.div>
@@ -7446,6 +7688,7 @@ export default function App() {
                   }
                   onRefreshPosterSignedUrl={refreshPosterSignedUrlOnce}
                   posterSignEpoch={posterSignEpoch}
+                  posterSignFailed={posterSignFailedIds.has(movie.id)}
                 />
               ))}
             </motion.div>
@@ -7475,7 +7718,7 @@ export default function App() {
             </>
           )}
             </>
-          )}
+          ) : null}
         </div>
           </div>
 
@@ -8834,39 +9077,6 @@ function PosterGenreIconWithTooltip({
   );
 }
 
-/**
- * 片库海报框内 loading：与全屏片库加载区同胶片 + 卷轴图，无声音。
- */
-function LibraryPosterFrameLoadingGlyph() {
-  return (
-    <div
-      className="pointer-events-none absolute inset-0 z-[12] flex items-center justify-center bg-[#1F1F1F]"
-      aria-hidden
-    >
-      <div className="relative flex -translate-y-[12%] flex-col items-center justify-center">
-        <div className="relative h-8 w-8 shrink-0">
-          <img draggable={false}
-            src={LIBRARY_LOADING_FILM_BASE_SRC}
-            alt=""
-            width={32}
-            height={32}
-            className="pointer-events-none absolute inset-0 h-full w-full object-contain"
-            decoding="async"
-          />
-          <img draggable={false}
-            src={LIBRARY_LOADING_REEL_SRC}
-            alt=""
-            width={32}
-            height={32}
-            className="pointer-events-none absolute inset-0 h-full w-full object-contain animate-spin"
-            decoding="async"
-          />
-        </div>
-      </div>
-    </div>
-  );
-}
-
 function RatingConfettiBurst({ onComplete, pieces }: { onComplete: () => void; pieces: number; key?: React.Key }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -8926,6 +9136,8 @@ interface MovieCardProps {
   onRefreshPosterSignedUrl?: (movieId: string, storagePath: string) => Promise<string | null>;
   /** Supabase 客户端就绪后递增，让视口内海报重新尝试签名。 */
   posterSignEpoch?: number;
+  /** 签名用尽后为 true，海报槽改显示占位而不是继续转圈。 */
+  posterSignFailed?: boolean;
   /** 片库根节点注册（网格卡片 / 列表行），用于新增后滚动定位。 */
   registerLibraryItemEl?: (el: HTMLElement | null) => void;
   key?: React.Key;
@@ -9368,6 +9580,7 @@ function MovieCard({
   onOpenPosterPreview,
   onRefreshPosterSignedUrl,
   posterSignEpoch,
+  posterSignFailed = false,
   registerLibraryItemEl,
 }: MovieCardProps) {
   const posterFetch = libraryPosterFetchProps(posterListIndex);
@@ -9412,8 +9625,6 @@ function MovieCard({
   const [posterNaturalLoaded, setPosterNaturalLoaded] = useState(true);
   /** 海报加载失败：显示占位，避免原生 broken image 图标与 alt 文案。 */
   const [posterFailed, setPosterFailed] = useState(false);
-  /** 同一张海报在单个卡片生命周期内仅触发一次重签请求，避免 onError 多次触发导致重复请求。 */
-  const posterResignRequestedRef = useRef(false);
   /** 列表行 / 网格卡片根节点，供片库滚动注册与溢出 ResizeObserver。 */
   const libraryItemRootElRef = useRef<HTMLElement | null>(null);
   const setLibraryItemRootRef = useCallback(
@@ -9431,7 +9642,6 @@ function MovieCard({
   useEffect(() => {
     // posterUrl 刷新（重签成功）或切换到新电影时：清掉失败态并允许一次新的 onError→重签。
     setPosterFailed(false);
-    posterResignRequestedRef.current = false;
   }, [movie.id, movie.posterUrl]);
 
   /** 只给进入视口的 Storage 海报签名，首屏不再为整库批量签名。 */
@@ -9828,32 +10038,33 @@ function MovieCard({
     );
   };
 
+  const posterImageFailed = posterFailed || posterSignFailed;
   const showPosterSlotLoading =
-    movie.isMetadataPending === true ||
-    (movie.posterUrl.trim().length > 0 && !posterNaturalLoaded);
+    posterFrameMode({
+      posterUrl: movie.posterUrl,
+      hasStoragePath: Boolean(movie.posterStoragePath?.trim()),
+      imageFailed: posterImageFailed,
+      isMetadataPending: movie.isMetadataPending,
+    }) !== 'image' || !posterNaturalLoaded;
 
   /**
-   * 海报加载失败：
-   * 1) 立即切到占位，避免浏览器原生破图 icon。
-   * 2) 若该片来自 Storage（`posterStoragePath` 存在），则重签一次并更新 `posterUrl` 触发重试。
+   * 海报加载失败时重新排队签名。次数用尽后才留下占位。
    */
   const handlePosterImgError = useCallback(() => {
     setPosterNaturalLoaded(true);
-    setPosterFailed(true);
-
     const storagePath = movie.posterStoragePath?.trim();
-    if (!storagePath) return;
-    if (!onRefreshPosterSignedUrl) return;
-    if (posterResignRequestedRef.current) return;
-    posterResignRequestedRef.current = true;
-
-    void (async () => {
-      const nextUrl = await onRefreshPosterSignedUrl(movie.id, storagePath);
-      if (!nextUrl) return;
-      // 触发 <img key> 重建并重新发起请求；期间显示 loading 叠层而不是破图
+    if (!storagePath || !onRefreshPosterSignedUrl) {
+      setPosterFailed(true);
+      return;
+    }
+    void onRefreshPosterSignedUrl(movie.id, storagePath).then((nextUrl) => {
+      if (!nextUrl) {
+        setPosterFailed(true);
+        return;
+      }
       setPosterFailed(false);
       setPosterNaturalLoaded(false);
-    })();
+    });
   }, [movie.id, movie.posterStoragePath, onRefreshPosterSignedUrl]);
 
   /**
@@ -9917,28 +10128,19 @@ function MovieCard({
                   }
             }
           >
-            {showPosterSlotLoading ? <LibraryPosterFrameLoadingGlyph /> : null}
-            {movie.posterUrl.trim().length > 0 && !posterFailed ? (
-              <img draggable={false}
-                key={`poster-${movie.id}-${posterListIndex}-${movie.isMetadataPending ? 'p' : 'r'}-${movie.posterUrl}`}
-                src={movie.posterUrl}
-                alt={movie.title}
-                className="relative z-0 h-full w-full object-cover select-none"
-                referrerPolicy="no-referrer"
-                loading={posterFetch.loading}
-                fetchPriority={posterFetch.fetchPriority}
-                decoding="async"
-                onLoad={() => setPosterNaturalLoaded(true)}
-                onError={handlePosterImgError}
-              />
-            ) : movie.posterUrl.trim().length > 0 && posterFailed ? (
-              <div
-                className="absolute inset-0 z-0 flex items-center justify-center bg-[#101010] text-white/15"
-                aria-hidden
-              >
-                <Film size={34} strokeWidth={1} />
-              </div>
-            ) : null}
+            <PosterFrame
+              title={movie.title}
+              posterUrl={movie.posterUrl}
+              hasStoragePath={Boolean(movie.posterStoragePath?.trim())}
+              imageFailed={posterImageFailed}
+              naturalLoaded={posterNaturalLoaded}
+              isMetadataPending={movie.isMetadataPending}
+              imageClassName="relative z-0 h-full w-full object-cover select-none"
+              loading={posterFetch.loading}
+              fetchPriority={posterFetch.fetchPriority}
+              onLoad={() => setPosterNaturalLoaded(true)}
+              onError={handlePosterImgError}
+            />
             {isEditing ? (
               <div
                 className="pointer-events-none absolute inset-0 z-[15] bg-black/75 opacity-100 transition-opacity duration-300 ease-out group-hover/posteredit:opacity-0"
@@ -10183,28 +10385,19 @@ function MovieCard({
             aria-label={`Open poster options for ${movie.title}`}
           />
         ) : null}
-        {showPosterSlotLoading ? <LibraryPosterFrameLoadingGlyph /> : null}
-        {movie.posterUrl.trim().length > 0 && !posterFailed ? (
-          <img draggable={false}
-            key={`poster-${movie.id}-${posterListIndex}-${movie.isMetadataPending ? 'p' : 'r'}-${movie.posterUrl}`}
-            src={movie.posterUrl}
-            alt={movie.title}
-            className="pointer-events-none relative z-0 h-full w-full object-cover select-none"
-            referrerPolicy="no-referrer"
-            loading={posterFetch.loading}
-            fetchPriority={posterFetch.fetchPriority}
-            decoding="async"
-            onLoad={() => setPosterNaturalLoaded(true)}
-            onError={handlePosterImgError}
-          />
-        ) : movie.posterUrl.trim().length > 0 && posterFailed ? (
-          <div
-            className="absolute inset-0 z-0 flex items-center justify-center bg-[#101010] text-white/15"
-            aria-hidden
-          >
-            <Film size={36} strokeWidth={1} />
-          </div>
-        ) : null}
+        <PosterFrame
+          title={movie.title}
+          posterUrl={movie.posterUrl}
+          hasStoragePath={Boolean(movie.posterStoragePath?.trim())}
+          imageFailed={posterImageFailed}
+          naturalLoaded={posterNaturalLoaded}
+          isMetadataPending={movie.isMetadataPending}
+          imageClassName="pointer-events-none relative z-0 h-full w-full object-cover select-none"
+          loading={posterFetch.loading}
+          fetchPriority={posterFetch.fetchPriority}
+          onLoad={() => setPosterNaturalLoaded(true)}
+          onError={handlePosterImgError}
+        />
         {isEditing ? (
           <div
             className="pointer-events-none absolute inset-0 z-[15] bg-black/75 opacity-100 transition-opacity duration-300 ease-out group-hover/posteredit:opacity-0"

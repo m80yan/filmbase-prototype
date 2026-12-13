@@ -142,6 +142,32 @@
   background: var(--film-sidebar-bg);
 }
 
+/** Figma 侧栏筛选标题 loading shimmer（`GENRE` / `YEAR` / `MY RATING` 共用扫光长度）。 */
+@keyframes filmbase-sidebar-label-shimmer {
+  0% {
+    background-position: 120% 0;
+  }
+  100% {
+    background-position: -20% 0;
+  }
+}
+
+.filmbase-sidebar-label-shimmer {
+  color: transparent;
+  background-image: linear-gradient(
+    100deg,
+    rgba(255, 255, 255, 0.22) 0%,
+    rgba(255, 255, 255, 0.22) 36%,
+    rgba(255, 255, 255, 0.72) 50%,
+    rgba(255, 255, 255, 0.22) 64%,
+    rgba(255, 255, 255, 0.22) 100%
+  );
+  background-size: 220% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  animation: filmbase-sidebar-label-shimmer 1.35s ease-in-out infinite;
+}
+
 .genre-show-more,
 .genre-show-fewer {
   display: flex;
@@ -360,7 +386,7 @@
 }
 
 .filmbase-wordmark--loading {
-  animation: filmbaseWordmarkGlow 2800ms ease-in-out infinite;
+  animation: filmbaseWordmarkGlow 1.35s ease-in-out infinite;
 }
 
 .filmbase-wordmark--loaded {
@@ -383,4 +409,64 @@
 @keyframes filmbaseWordmarkGlow {
   0%, 100% { opacity: 0.4; }
   50% { opacity: 1; }
+}
+
+/* Loading 海报墙边缘发光（仅 .library-loading-wall 内生效） */
+.library-loading-wall {
+  --glow-intensity: 0.3;
+  --glow-hover-intensity: 0.42;
+  --glow-distance: 20px;
+  --glow-scale: 1;
+  --glow-saturate: 1.4;
+}
+
+/* 布局槽位：不裁切发光；堆栈填满槽位 */
+.library-loading-wall .loading-wall-poster-cell {
+  overflow: visible;
+}
+
+.library-loading-wall .loading-wall-poster__stack {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.library-loading-wall .loading-wall-poster__glow {
+  position: absolute;
+  z-index: 0;
+  inset: calc(-1 * var(--glow-distance));
+  width: calc(100% + 2 * var(--glow-distance));
+  height: calc(100% + 2 * var(--glow-distance));
+  pointer-events: none;
+  border: 0;
+  padding: 0;
+  object-fit: cover;
+  opacity: var(--glow-card-opacity, var(--glow-intensity));
+  transform: scale(var(--glow-card-scale, var(--glow-scale)));
+  transform-origin: center center;
+  filter: blur(var(--glow-distance)) saturate(var(--glow-saturate));
+  transition:
+    opacity 180ms ease-out,
+    transform 180ms ease-out;
+  will-change: opacity, transform;
+}
+
+.library-loading-wall .loading-wall-poster__front-wrap {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  background: #1f1f1f;
+  pointer-events: auto;
+}
+
+.library-loading-wall[data-force-glow-hover='true'] .loading-wall-poster__glow {
+  --glow-card-opacity: var(--glow-hover-intensity);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .library-loading-wall .loading-wall-poster__glow {
+    transition: none;
+  }
 }

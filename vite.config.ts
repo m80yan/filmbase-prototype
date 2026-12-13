@@ -19,7 +19,7 @@ export default defineConfig(({mode}) => {
     },
     test: {
       environment: 'node',
-      include: ['src/**/*.test.ts'],
+      include: ['src/**/*.test.ts', 'src/**/*.test.tsx'],
     },
     server: {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.

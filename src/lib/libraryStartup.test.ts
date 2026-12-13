@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { LIBRARY_DETAIL_COLUMN_NAMES, LIBRARY_LIST_COLUMN_NAMES } from './filmbaseSupabase';
-import { decideStartupView, LIBRARY_STARTUP_BLOCK_BUDGET_MS, moviesForStartupCache } from './libraryStartup';
+import {
+  decideStartupView,
+  LIBRARY_STARTUP_BLOCK_BUDGET_MS,
+  moviesForStartupCache,
+  nextHydrationFrame,
+} from './libraryStartup';
 import type { Movie } from '../types';
 
 /**
@@ -37,6 +42,42 @@ describe('first-screen column allowlist', () => {
   });
 });
 
+describe('loading state exit', () => {
+  it('keeps the loading page for the full three seconds even when data is ready', () => {
+    const earlyLive = nextHydrationFrame({
+      elapsedMs: 200,
+      budgetMs: LIBRARY_STARTUP_BLOCK_BUDGET_MS,
+      liveMovies: [movie('live')],
+      loadFailed: false,
+      cachedMovies: null,
+      seedMovies: [movie('seed')],
+    });
+    expect(earlyLive.hydrated).toBe(false);
+
+    const earlyFailure = nextHydrationFrame({
+      elapsedMs: 50,
+      budgetMs: LIBRARY_STARTUP_BLOCK_BUDGET_MS,
+      liveMovies: null,
+      loadFailed: true,
+      cachedMovies: null,
+      seedMovies: [movie('seed')],
+    });
+    expect(earlyFailure.hydrated).toBe(false);
+
+    const revealed = nextHydrationFrame({
+      elapsedMs: 3000,
+      budgetMs: LIBRARY_STARTUP_BLOCK_BUDGET_MS,
+      liveMovies: [movie('live')],
+      loadFailed: false,
+      cachedMovies: null,
+      seedMovies: [movie('seed')],
+    });
+    expect(revealed.hydrated).toBe(true);
+    expect(revealed.movies?.[0].id).toBe('live');
+    expect(revealed.notice).toBeNull();
+  });
+});
+
 describe('startup fallback budget', () => {
   it('keeps showing cache or seed when the shared library misses the budget', () => {
     const seed = [movie('seed')];
@@ -51,7 +92,7 @@ describe('startup fallback budget', () => {
     expect(decision.source).toBe('cache');
     expect(decision.movies).toEqual(cached);
     expect(decision.notice).toMatch(/saved copy/);
-    expect(LIBRARY_STARTUP_BLOCK_BUDGET_MS).toBeLessThanOrEqual(800);
+    expect(LIBRARY_STARTUP_BLOCK_BUDGET_MS).toBeLessThanOrEqual(3000);
   });
 
   it('labels seed data before the budget elapses', () => {

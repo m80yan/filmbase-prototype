@@ -1,7 +1,7 @@
 import type { Movie } from '../types';
 
-/** 首屏在共享库尚未返回时，允许阻塞的上限。 */
-export const LIBRARY_STARTUP_BLOCK_BUDGET_MS = 800;
+/** 加载页固定停留时间。数据先到也不提前退出。 */
+export const LIBRARY_STARTUP_BLOCK_BUDGET_MS = 3000;
 
 const CACHE_KEY = 'filmbase_public_library_cache_v1';
 
@@ -65,6 +65,43 @@ export function decideStartupView(input: {
       ? 'Showing saved library while the shared library refreshes.'
       : 'Showing local films until the shared library responds.',
     source,
+  };
+}
+
+/**
+ * 加载页是否该退出。未满固定时长时继续显示，即使共享库已经返回或已经失败。
+ *
+ * @param input 已经过的时间、实时结果、失败标记、缓存和 seed
+ */
+export function nextHydrationFrame(input: {
+  elapsedMs: number;
+  budgetMs: number;
+  liveMovies: Movie[] | null;
+  loadFailed: boolean;
+  cachedMovies: Movie[] | null;
+  seedMovies: Movie[];
+}): { hydrated: boolean; movies: Movie[] | null; notice: string | null } {
+  const live = input.liveMovies && input.liveMovies.length > 0 ? input.liveMovies : null;
+  if (input.elapsedMs < input.budgetMs) {
+    return { hydrated: false, movies: live, notice: null };
+  }
+  if (live) {
+    return { hydrated: true, movies: live, notice: null };
+  }
+
+  const fallback = decideStartupView({
+    elapsedMs: input.budgetMs,
+    budgetMs: input.budgetMs,
+    liveMovies: input.liveMovies,
+    cachedMovies: input.cachedMovies,
+    seedMovies: input.seedMovies,
+  });
+  return {
+    hydrated: true,
+    movies: fallback.movies,
+    notice: input.loadFailed
+      ? 'Could not connect to shared library. Showing local films.'
+      : fallback.notice,
   };
 }
 

@@ -13,14 +13,38 @@ const LOADING_POSTERS_JSON_URL = '/loading-library/data/loading-posters.json';
 const SHOWCASE_ITEM_MS = 1500;
 
 /**
+ * 打乱加载海报顺序。每次进入加载态重新抽，不改清单本身。
+ *
+ * @param items 清单条目
+ */
+export function shuffleLoadingPosters<T>(items: readonly T[]): T[] {
+  const next = items.slice();
+  for (let index = next.length - 1; index > 0; index -= 1) {
+    const swap = Math.floor(Math.random() * (index + 1));
+    const current = next[index];
+    next[index] = next[swap];
+    next[swap] = current;
+  }
+  return next;
+}
+
+/**
  * 片库加载时：从本地 JSON 读取条目，按固定间隔轮换展示海报 +「标题 · 年份」单行文案。
  * 仅展示用，不请求 Supabase；卸载时停止定时器。
  */
-export function LibraryLoadingShowcase() {
-  const [items, setItems] = useState<LoadingLibraryPosterItem[] | null>(null);
+export function LibraryLoadingShowcase({
+  items: providedItems,
+}: {
+  /** 测试直接注入清单。页面上不传，改读本地 JSON。 */
+  items?: LoadingLibraryPosterItem[];
+} = {}) {
+  const [items, setItems] = useState<LoadingLibraryPosterItem[] | null>(
+    providedItems ? shuffleLoadingPosters(providedItems) : null,
+  );
   const [index, setIndex] = useState(0);
 
   useEffect(() => {
+    if (providedItems) return;
     let cancelled = false;
     (async () => {
       try {
@@ -46,7 +70,7 @@ export function LibraryLoadingShowcase() {
           }
           parsed.push({ id, image, title, year });
         }
-        if (!cancelled) setItems(parsed);
+        if (!cancelled) setItems(shuffleLoadingPosters(parsed));
       } catch {
         if (!cancelled) setItems([]);
       }
@@ -54,7 +78,15 @@ export function LibraryLoadingShowcase() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [providedItems]);
+
+  useEffect(() => {
+    if (!items || items.length < 2) return;
+    const next = items[(index + 1) % items.length];
+    const prefetched = new Image();
+    prefetched.decoding = 'async';
+    prefetched.src = encodeURI(next.image);
+  }, [items, index]);
 
   useEffect(() => {
     if (!items || items.length === 0) return;
@@ -72,18 +104,18 @@ export function LibraryLoadingShowcase() {
 
   return (
     <div className="flex w-full flex-col items-center" aria-hidden>
-      <div className="w-[120px] max-w-[min(40vw,160px)] shrink-0">
+      <div className="h-[171px] w-[114px] shrink-0">
         <img
           draggable={false}
           src={encodeURI(item.image)}
           alt=""
-          width={120}
-          height={180}
-          className="pointer-events-none h-[180px] w-full object-cover object-top shadow-lg select-none"
+          width={114}
+          height={171}
+          className="pointer-events-none h-[171px] w-[114px] object-cover object-top shadow-lg select-none"
           decoding="async"
         />
       </div>
-      <div className="mt-[16px] w-[120px] max-w-[min(40vw,160px)] overflow-visible text-left">
+      <div className="mt-[16px] w-[114px] overflow-visible text-left">
         <div className="inline-block min-w-full w-max max-w-[min(92vw,28rem)] align-top">
           <p className="break-words text-sm font-medium leading-5 tracking-wide text-white/45">
             {item.title}

@@ -367,14 +367,8 @@ export async function loadPublicMovieDetails(
   if (error) throw error;
   if (!data) return null;
   const row = data as unknown as LibraryMovieRow;
-  const castMembers = row.cast_members ?? [];
-  let castDetails = parseCastDetailsField(row.cast_details);
-  if (castDetails.length === 0 && castMembers.length > 0) {
-    castDetails = castMembers
-      .filter((name): name is string => typeof name === 'string' && name.trim().length > 0)
-      .map((name) => ({ name: name.trim(), character: '' }));
-  }
-  return {
+  const castDetails = parseCastDetailsField(row.cast_details);
+  const details: Partial<Movie> = {
     plot: row.plot ?? '',
     writer: row.writer ?? '',
     tagline: row.tagline ?? '',
@@ -383,8 +377,32 @@ export async function loadPublicMovieDetails(
     alsoKnownAs: parseStringArrayField(row.also_known_as),
     productionCompanies: parseStringArrayField(row.production_companies),
     boxOffice: row.box_office ?? '',
-    castDetails,
   };
+  if (castDetails.length > 0) details.castDetails = castDetails;
+  return details;
+}
+
+/**
+ * 为一批 Storage 路径签名。视口内海报共用这一次请求。
+ *
+ * @param supabase Supabase 客户端
+ * @param storagePaths 需要签名的路径
+ */
+export async function signPosterStoragePaths(
+  supabase: SupabaseClient,
+  storagePaths: string[],
+): Promise<Map<string, string>> {
+  const unique = [...new Set(storagePaths.map((path) => path.trim()).filter(Boolean))];
+  const signed = new Map<string, string>();
+  if (unique.length === 0) return signed;
+  const { data, error } = await supabase.storage
+    .from(POSTERS_BUCKET)
+    .createSignedUrls(unique, SIGNED_URL_TTL_SECONDS);
+  if (error) throw error;
+  for (const item of data ?? []) {
+    if (item.path && item.signedUrl) signed.set(item.path, item.signedUrl);
+  }
+  return signed;
 }
 
 /**
