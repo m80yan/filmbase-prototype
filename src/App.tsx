@@ -58,6 +58,7 @@ import {
   LIBRARY_GRID_WIDTH_EPSILON_PX,
   nearestPosterSizeLevelIndex,
   observeGridContentWidthPx,
+  observeLibraryGridLayoutMetrics,
 } from './lib/libraryGridGeometry';
 import { resolveSidebarAllFilmsCount } from './lib/librarySidebarFilmsCount';
 import { isLibraryLoadingDebugEnabled } from './lib/libraryLoadingWallDebug';
@@ -2191,6 +2192,10 @@ export default function App() {
   const mainLibraryScrollRef = useRef<HTMLDivElement>(null);
   /** 与 Grid probe 同源的内容区宽度（px）；loading 期间随 ResizeObserver 更新。 */
   const [libraryGridContentWidthPx, setLibraryGridContentWidthPx] = useState(0);
+  const [libraryGridTrackMarginLeftPx, setLibraryGridTrackMarginLeftPx] = useState(0);
+  const libraryLoadStartedAtRef = useRef(
+    typeof performance !== 'undefined' ? performance.now() : 0,
+  );
   const [loadingWallPosters, setLoadingWallPosters] = useState<LibraryLoadingWallPoster[]>([]);
   const loadingWallShuffleKeyRef = useRef<string | null>(null);
   const holdStartupReveal = false;
@@ -5127,13 +5132,17 @@ export default function App() {
   );
 
   useLayoutEffect(() => {
+    const host = mainPreviewHostRef.current;
     const probe = libraryGridProbeRef.current;
-    if (!probe) return;
+    if (!host || !probe) return;
     if (viewMode !== 'grid' && isMoviesHydrated) return;
 
-    return observeGridContentWidthPx(probe, (widthPx) => {
-      if (widthPx > 0) setLibraryGridContentWidthPx(widthPx);
-      syncPosterSizeLevelsFromGridWidth(widthPx);
+    return observeLibraryGridLayoutMetrics(host, probe, (metrics) => {
+      if (metrics.trackWidthPx > 0) {
+        setLibraryGridContentWidthPx(metrics.trackWidthPx);
+        setLibraryGridTrackMarginLeftPx(metrics.trackMarginLeftPx);
+        syncPosterSizeLevelsFromGridWidth(metrics.trackWidthPx);
+      }
     });
   }, [
     viewMode,
@@ -6503,6 +6512,9 @@ export default function App() {
                     <FlipboardCounter
                       value={sidebarAllFilmsCount.display}
                       authoritativeMax={sidebarAllFilmsCount.authoritativeMax}
+                      animate={sidebarAllFilmsCount.display != null}
+                      loadBudgetMs={LIBRARY_STARTUP_BLOCK_BUDGET_MS}
+                      loadStartedAtMs={libraryLoadStartedAtRef.current}
                     />
                   ) : (
                     sidebarAllFilmsSettledCount
@@ -7363,6 +7375,19 @@ export default function App() {
           ref={mainPreviewHostRef}
           className="relative flex-1 min-h-0 overflow-hidden"
         >
+          {!isMoviesHydrated && viewMode === 'grid' ? (
+            <LibraryLoadingWall
+              className="z-[1]"
+              posters={loadingWallPosters}
+              trackWidthPx={libraryGridContentWidthPx}
+              trackMarginLeftPx={libraryGridTrackMarginLeftPx}
+              posterSizePx={posterSize}
+              glowCssVars={loadingPosterGlowCssVars}
+              glowEnabled={loadingPosterGlowSettings.glowEnabled}
+              glowInteractionPreview={loadingPosterGlowPreview}
+              isEmbeddedInIframe={detectEmbeddedInIframe()}
+            />
+          ) : null}
           <div
             ref={!isListViewRowsScrollSplit ? mainLibraryScrollRef : undefined}
             inert={isBackgroundInert ? true : undefined}
@@ -7383,21 +7408,9 @@ export default function App() {
           className={
             isListViewRowsScrollSplit
               ? 'flex h-full min-h-0 flex-col px-0 pt-0 pb-0'
-              : `relative pb-8 ${viewMode === 'list' ? 'pt-0 px-0' : 'pt-4 px-8'}`
+              : `pb-8 ${viewMode === 'list' ? 'pt-0 px-0' : 'pt-4 px-8'}`
           }
         >
-          {!isMoviesHydrated && viewMode === 'grid' ? (
-            <LibraryLoadingWall
-              className="absolute inset-0 z-[1]"
-              posters={loadingWallPosters}
-              contentWidthPx={libraryGridContentWidthPx}
-              posterSizePx={posterSize}
-              glowCssVars={loadingPosterGlowCssVars}
-              glowEnabled={loadingPosterGlowSettings.glowEnabled}
-              glowInteractionPreview={loadingPosterGlowPreview}
-              isEmbeddedInIframe={detectEmbeddedInIframe()}
-            />
-          ) : null}
           {viewMode === 'grid' ? (
             <LibraryGridGeometryProbe ref={libraryGridProbeRef} posterSizePx={posterSize} />
           ) : null}

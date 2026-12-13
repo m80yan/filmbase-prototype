@@ -14,7 +14,10 @@ export type { LibraryLoadingWallPoster };
 
 type LibraryLoadingWallProps = {
   posters: LibraryLoadingWallPoster[];
-  contentWidthPx: number;
+  /** Grid 布局盒内宽（列宽之和 + gap，与 probe 一致）。 */
+  trackWidthPx: number;
+  /** poster track 相对主预览 host 左缘偏移（Grid 左 inset）。 */
+  trackMarginLeftPx: number;
   posterSizePx: number;
   className?: string;
   glowCssVars: CSSProperties;
@@ -101,7 +104,8 @@ function applyColumnTrackTransforms(
  */
 export function LibraryLoadingWall({
   posters,
-  contentWidthPx,
+  trackWidthPx,
+  trackMarginLeftPx,
   posterSizePx,
   className,
   glowCssVars,
@@ -111,12 +115,12 @@ export function LibraryLoadingWall({
 }: LibraryLoadingWallProps) {
   const debug = WALL_MOTION;
   const baseLayout = useMemo(
-    () => computeLoadingWallLayout(contentWidthPx, posterSizePx),
-    [contentWidthPx, posterSizePx],
+    () => computeLoadingWallLayout(trackWidthPx, posterSizePx),
+    [trackWidthPx, posterSizePx],
   );
   const columnGapViewportScale = useMemo(
-    () => computeLoadingWallColumnGapViewportScale(contentWidthPx, isEmbeddedInIframe),
-    [contentWidthPx, isEmbeddedInIframe],
+    () => computeLoadingWallColumnGapViewportScale(trackWidthPx, isEmbeddedInIframe),
+    [trackWidthPx, isEmbeddedInIframe],
   );
 
   const layout: LoadingWallLayout = useMemo(
@@ -186,9 +190,9 @@ export function LibraryLoadingWall({
     };
   }, [layout, columnPosterCounts, debug.speedPxPerSec, debug.direction, debug.paused, syncTrackTransforms]);
 
-  const rootClassName = `library-loading-wall relative overflow-x-hidden bg-black ${className ?? 'h-full w-full'}`;
+  const rootClassName = `library-loading-wall absolute inset-0 overflow-hidden bg-black pt-0 ${className ?? ''}`;
 
-  if (posters.length === 0 || contentWidthPx <= 0) {
+  if (posters.length === 0 || trackWidthPx <= 0) {
     return <div className={rootClassName} aria-hidden />;
   }
 
@@ -201,12 +205,12 @@ export function LibraryLoadingWall({
         aria-busy
         aria-label="Loading library"
       >
-        <div className="relative h-full w-full overflow-x-hidden overflow-y-visible">
+        <div className="relative h-full w-full overflow-visible">
           <div
-            className="flex h-full w-full items-start justify-start overflow-visible"
+            className="library-loading-wall__track flex h-full items-start justify-start overflow-visible"
             style={{
-              width: contentWidthPx > 0 ? contentWidthPx : '100%',
-              maxWidth: '100%',
+              marginLeft: trackMarginLeftPx,
+              width: trackWidthPx,
               gap: layout.columnGap,
             }}
           >

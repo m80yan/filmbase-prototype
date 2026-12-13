@@ -69,6 +69,77 @@ export function nearestPosterSizeLevelIndex(
  * @param onWidthChange 宽度变化回调
  * @param thresholdPx 最小变化量
  */
+export type LibraryGridLayoutMetrics = {
+  /** 与 Grid 列布局同宽的 track 内宽（probe 宽度）。 */
+  trackWidthPx: number;
+  /** track 相对主预览 host 左缘的偏移（含 `px-8` 与 scrollbar gutter）。 */
+  trackMarginLeftPx: number;
+};
+
+/**
+ * 读取 loading 墙 poster track 布局：宽度与 Grid 一致，偏移对齐 Grid 左缘。
+ *
+ * @param host `mainPreviewHost` 节点
+ * @param probe 网格几何 probe
+ */
+export function readLibraryGridLayoutMetrics(
+  host: HTMLElement,
+  probe: HTMLElement,
+): LibraryGridLayoutMetrics {
+  const hostRect = host.getBoundingClientRect();
+  const probeRect = probe.getBoundingClientRect();
+  return {
+    trackWidthPx: probeRect.width,
+    trackMarginLeftPx: probeRect.left - hostRect.left,
+  };
+}
+
+/**
+ * 同时观察 host 与 probe，在布局盒变化时回调（rAF 节流）。
+ *
+ * @param host 主预览 host
+ * @param probe 几何 probe
+ * @param onMetricsChange 布局度量回调
+ * @param thresholdPx 最小变化量
+ */
+export function observeLibraryGridLayoutMetrics(
+  host: HTMLElement,
+  probe: HTMLElement,
+  onMetricsChange: (metrics: LibraryGridLayoutMetrics) => void,
+  thresholdPx = LIBRARY_GRID_WIDTH_EPSILON_PX,
+): () => void {
+  let rafId: number | null = null;
+  let lastMetrics: LibraryGridLayoutMetrics | null = null;
+
+  const emitIfChanged = () => {
+    const next = readLibraryGridLayoutMetrics(host, probe);
+    if (lastMetrics) {
+      const dw = Math.abs(next.trackWidthPx - lastMetrics.trackWidthPx);
+      const dl = Math.abs(next.trackMarginLeftPx - lastMetrics.trackMarginLeftPx);
+      if (dw <= thresholdPx && dl <= thresholdPx) return;
+    }
+    lastMetrics = next;
+    onMetricsChange(next);
+  };
+
+  const ro = new ResizeObserver(() => {
+    if (rafId !== null) return;
+    rafId = window.requestAnimationFrame(() => {
+      rafId = null;
+      emitIfChanged();
+    });
+  });
+
+  ro.observe(host);
+  ro.observe(probe);
+  emitIfChanged();
+
+  return () => {
+    ro.disconnect();
+    if (rafId !== null) window.cancelAnimationFrame(rafId);
+  };
+}
+
 export function observeGridContentWidthPx(
   element: HTMLElement,
   onWidthChange: (widthPx: number) => void,
