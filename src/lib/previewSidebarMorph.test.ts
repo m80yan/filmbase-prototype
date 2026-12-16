@@ -56,18 +56,42 @@ describe('previewGenreRows', () => {
       genres: ['Drama', 'Crime'],
       mockEnabled: true,
     });
-    expect(on.map((row) => row.percent)).toEqual([67, 33]);
-    expect(on.every((row) => row.estimated)).toBe(true);
-    expect((on[0]?.percent ?? 0) >= (on[1]?.percent ?? 0)).toBe(true);
+    expect(on.map((row) => row.percent)).toEqual([65, 35]);
+    expect(on.every((row) => row.estimated && (row.percent ?? 0) % 5 === 0)).toBe(true);
+  });
+
+  it('uses 5 percent steps for a three-genre mock', () => {
+    const rows = previewGenreRows({
+      genres: ['Drama', 'Romance', 'War'],
+      mockEnabled: true,
+    });
+    expect(rows.map((row) => row.percent)).toEqual([50, 35, 15]);
+    expect(rows.reduce((total, row) => total + (row.percent ?? 0), 0)).toBe(100);
+  });
+
+  it('omits the percent when only one genre or one mix weight exists', () => {
+    expect(
+      previewGenreRows({ genres: ['Drama'], mockEnabled: true }).map(previewGenreRowLabel),
+    ).toEqual(['Drama']);
+    expect(
+      previewGenreRows({
+        genres: ['Drama'],
+        genreMix: [{ genre: 'Drama', weight: 100 }],
+        mockEnabled: false,
+      }).map(previewGenreRowLabel),
+    ).toEqual(['Drama']);
   });
 
   it('does not replace a real mix when mock is on', () => {
     const rows = previewGenreRows({
       genres: ['Drama', 'Crime'],
-      genreMix: [{ genre: 'Thriller', weight: 55 }],
+      genreMix: [
+        { genre: 'Thriller', weight: 55 },
+        { genre: 'Drama', weight: 45 },
+      ],
       mockEnabled: true,
     });
-    expect(rows).toEqual([{ name: 'Thriller', percent: 55, estimated: true }]);
+    expect(rows.map(previewGenreRowLabel)).toEqual(['Thriller 55%', 'Drama 45%']);
   });
 });
 

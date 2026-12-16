@@ -1875,6 +1875,16 @@ export default function App() {
   const supabaseUidRef = useRef<string | null>(null);
   /** Supabase 片库引导只跑一次；reveal 计时每次挂载都会重新调度。 */
   const libraryBootstrapStartedRef = useRef(false);
+  /**
+   * Strict Mode 会重放启动 effect，并清掉第一次的 reveal 定时器。
+   * 片库请求仍留在第一次闭包里。`revealed` / `pendingLive` 若各写各的，
+   * 后一次 reveal 会一直停在缓存提示上，live 返回也清不掉。
+   */
+  const libraryStartupGateRef = useRef({
+    revealed: false,
+    pendingLive: null as Movie[] | null,
+    pendingFailed: false,
+  });
   const detailsRequestedRef = useRef(new Set<string>());
 
   /**
@@ -2737,22 +2747,20 @@ export default function App() {
   useEffect(() => {
     const libraryLoadStartedAt = performance.now();
     let unsubscribeRealtime: (() => void) | null = null;
-    let revealed = false;
-    let pendingLive: Movie[] | null = null;
-    let pendingFailed = false;
+    const gate = libraryStartupGateRef.current;
 
     const revealLibrary = () => {
-      if (revealed) return;
-      revealed = true;
+      if (gate.revealed) return;
+      gate.revealed = true;
       const frame = nextHydrationFrame({
         elapsedMs: LIBRARY_STARTUP_BLOCK_BUDGET_MS,
         budgetMs: LIBRARY_STARTUP_BLOCK_BUDGET_MS,
-        liveMovies: pendingLive,
-        loadFailed: pendingFailed,
+        liveMovies: gate.pendingLive,
+        loadFailed: gate.pendingFailed,
         cachedMovies: readCachedPublicLibrary(),
         seedMovies: seedLibraryMovies(),
       });
-      if (pendingLive && pendingLive.length > 0 && frame.movies) {
+      if (gate.pendingLive && gate.pendingLive.length > 0 && frame.movies) {
         const sorted = sortMoviesForInitialDisplay(frame.movies);
         setMovies(sorted);
         writeCachedPublicLibrary(sorted);
@@ -2760,10 +2768,10 @@ export default function App() {
       } else {
         if (frame.movies) setMovies(frame.movies);
         setLibraryStartupNotice(frame.notice);
-        if (pendingFailed) setLibraryActionError('Could not connect to shared library.');
+        if (gate.pendingFailed) setLibraryActionError('Could not connect to shared library.');
       }
       // #region agent log
-      fetch('http://127.0.0.1:7913/ingest/e5cd787e-53b7-4053-bd9e-16e1a48d76c8',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'7f6b38'},body:JSON.stringify({sessionId:'7f6b38',hypothesisId:'A',location:'App.tsx:revealLibrary',message:'library reveal decision',data:{pendingLive:pendingLive?.length??null,pendingFailed,cache:readCachedPublicLibrary()?.length??0,seed:seedLibraryMovies().length,frameCount:frame.movies?.length??null,notice:frame.notice,tookLive:Boolean(pendingLive&&pendingLive.length>0&&frame.movies)},timestamp:Date.now()})}).catch(()=>{});
+      fetch('http://127.0.0.1:7913/ingest/e5cd787e-53b7-4053-bd9e-16e1a48d76c8',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'7f6b38'},body:JSON.stringify({sessionId:'7f6b38',hypothesisId:'A',location:'App.tsx:revealLibrary',message:'library reveal decision',data:{pendingLive:gate.pendingLive?.length??null,pendingFailed:gate.pendingFailed,cache:readCachedPublicLibrary()?.length??0,seed:seedLibraryMovies().length,frameCount:frame.movies?.length??null,notice:frame.notice,tookLive:Boolean(gate.pendingLive&&gate.pendingLive.length>0&&frame.movies)},timestamp:Date.now()})}).catch(()=>{});
       // #endregion
       const hydrateElapsedMs = performance.now() - libraryLoadStartedAt;
       console.info(
@@ -2779,7 +2787,7 @@ export default function App() {
     let revealDeadlineAt: number | null = null;
 
     const scheduleRevealTimeout = () => {
-      if (revealed) return;
+      if (gate.revealed) return;
       if (revealTimeoutId != null) return;
       revealDeadlineAt = performance.now();
       revealTimeoutId = window.setTimeout(() => {
@@ -2800,8 +2808,8 @@ export default function App() {
 
     resumeLibraryStartupRevealRef.current = () => {
       if (holdStartupRevealRef.current) return;
-      if (revealed || revealRemainingMs <= 0) {
-        if (!revealed && revealRemainingMs <= 0) revealLibrary();
+      if (gate.revealed || revealRemainingMs <= 0) {
+        if (!gate.revealed && revealRemainingMs <= 0) revealLibrary();
         return;
       }
       scheduleRevealTimeout();
@@ -2842,18 +2850,18 @@ export default function App() {
       }
 
       const publicMovies = await loadPublicMovies(supabase);
-      pendingLive = publicMovies;
+      gate.pendingLive = publicMovies;
       // #region agent log
-      fetch('http://127.0.0.1:7913/ingest/e5cd787e-53b7-4053-bd9e-16e1a48d76c8',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'7f6b38'},body:JSON.stringify({sessionId:'7f6b38',hypothesisId:'C',location:'App.tsx:loadPublicMovies',message:'shared library returned',data:{publicCount:publicMovies.length,revealed,cache:readCachedPublicLibrary()?.length??0},timestamp:Date.now()})}).catch(()=>{});
+      fetch('http://127.0.0.1:7913/ingest/e5cd787e-53b7-4053-bd9e-16e1a48d76c8',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'7f6b38'},body:JSON.stringify({sessionId:'7f6b38',hypothesisId:'C',location:'App.tsx:loadPublicMovies',message:'shared library returned',data:{publicCount:publicMovies.length,revealed:gate.revealed,cache:readCachedPublicLibrary()?.length??0},timestamp:Date.now()})}).catch(()=>{});
       // #endregion
       if (publicMovies.length > 0) {
         const sorted = sortMoviesForInitialDisplay(publicMovies);
         writeCachedPublicLibrary(sorted);
         setMovies(sorted);
-        if (revealed) {
+        if (gate.revealed) {
           setLibraryStartupNotice(null);
         }
-      } else if (revealed) {
+      } else if (gate.revealed) {
         setLibraryStartupNotice('Shared library is empty. Showing local films.');
         setLibraryActionError('Could not load shared library; showing local fallback.');
       }
@@ -2887,11 +2895,11 @@ export default function App() {
       });
     })().catch((err) => {
       console.error('Failed to initialize Supabase:', err);
-      pendingFailed = true;
+      gate.pendingFailed = true;
       // #region agent log
-      fetch('http://127.0.0.1:7913/ingest/e5cd787e-53b7-4053-bd9e-16e1a48d76c8',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'7f6b38'},body:JSON.stringify({sessionId:'7f6b38',hypothesisId:'A',location:'App.tsx:libraryInitCatch',message:'shared library init failed',data:{error:err instanceof Error?err.message:String(err),revealed},timestamp:Date.now()})}).catch(()=>{});
+      fetch('http://127.0.0.1:7913/ingest/e5cd787e-53b7-4053-bd9e-16e1a48d76c8',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'7f6b38'},body:JSON.stringify({sessionId:'7f6b38',hypothesisId:'A',location:'App.tsx:libraryInitCatch',message:'shared library init failed',data:{error:err instanceof Error?err.message:String(err),revealed:gate.revealed},timestamp:Date.now()})}).catch(()=>{});
       // #endregion
-      if (revealed) {
+      if (gate.revealed) {
         const frame = nextHydrationFrame({
           elapsedMs: LIBRARY_STARTUP_BLOCK_BUDGET_MS,
           budgetMs: LIBRARY_STARTUP_BLOCK_BUDGET_MS,
@@ -4250,7 +4258,6 @@ export default function App() {
         duration: SIDEBAR_FILTER_SECTION_REVEAL_MS / 1000,
         ease: SIDEBAR_FILTER_SECTION_REVEAL_EASE,
       };
-
   const renderGenreSidebarRow = (
     genre: string,
     index: number,
@@ -4272,7 +4279,7 @@ export default function App() {
         data-genre-index={index}
         className="w-[200px] overflow-hidden"
         initial={false}
-        exit={{ height: 0, opacity: 0 }}
+        exit={{ opacity: 0 }}
         transition={{
           height: sidebarRowCollapseTransition,
           opacity: sidebarRowCollapseTransition,
@@ -6436,7 +6443,7 @@ export default function App() {
                       } ${areGenreExtraRowsCollapsing ? 'is-collapsing' : ''}`}
                       initial={{ height: 0, opacity: 0 }}
                       animate={{ height: 'auto', opacity: 1 }}
-                      exit={{ height: 0, opacity: 0 }}
+                      exit={{ opacity: 0 }}
                       transition={sidebarRowCollapseTransition}
                       style={
                         {
@@ -6462,9 +6469,9 @@ export default function App() {
                   <motion.li
                     key="genre-show-more"
                     className={`w-[198px] overflow-hidden ${isBackgroundInert ? 'opacity-[0.2]' : ''}`}
-                    initial={{ height: 0, opacity: 0 }}
-                    animate={{ height: 'auto', opacity: 1 }}
-                    exit={{ height: 0, opacity: 0 }}
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
                     transition={sidebarRowCollapseTransition}
                   >
                     {areGenreExtraRowsMounted ? (
@@ -6576,9 +6583,9 @@ export default function App() {
                     <motion.li
                       key={`preview-year-${previewSidebarMovie.year}`}
                       className="w-[203px] overflow-hidden"
-                      initial={{ height: 0, opacity: 0 }}
-                      animate={{ height: 'auto', opacity: 1 }}
-                      exit={{ height: 0, opacity: 0 }}
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -8 }}
                       transition={sidebarRowCollapseTransition}
                     >
                       <PreviewSidebarYearRow
@@ -6604,9 +6611,9 @@ export default function App() {
                     <motion.li
                       key={year}
                       className="w-[203px] overflow-hidden"
-                      initial={{ height: 0, opacity: 0 }}
-                      animate={{ height: 'auto', opacity: 1 }}
-                      exit={{ height: 0, opacity: 0 }}
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -8 }}
                       transition={sidebarRowCollapseTransition}
                     >
                       <SidebarYearTimelineFilterRow
@@ -6692,9 +6699,9 @@ export default function App() {
                     <motion.li
                       key="preview-rating"
                       className="w-[203px] overflow-hidden"
-                      initial={{ height: 0, opacity: 0 }}
-                      animate={{ height: 'auto', opacity: 1 }}
-                      exit={{ height: 0, opacity: 0 }}
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -8 }}
                       transition={sidebarRowCollapseTransition}
                     >
                       <PreviewSidebarStarRating
@@ -6708,9 +6715,9 @@ export default function App() {
                     <motion.li
                       key={rating}
                       className="w-[203px] overflow-hidden"
-                      initial={{ height: 0, opacity: 0 }}
-                      animate={{ height: 'auto', opacity: 1 }}
-                      exit={{ height: 0, opacity: 0 }}
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -8 }}
                       transition={sidebarRowCollapseTransition}
                     >
                       <SidebarMyRatingFilterRow
@@ -6735,6 +6742,8 @@ export default function App() {
           {isPreviewSidebarCollapsed && previewSidebarMovie ? (
             <PreviewSidebarTrailerBlock
               title={previewSidebarMovie.title}
+              cast={previewSidebarMovie.cast ?? []}
+              playing={isPreviewTrailerPlaying}
               dimmed={isBackgroundInert}
               disabled={
                 isPreviewTrailerPlaying ||
@@ -6753,10 +6762,12 @@ export default function App() {
             type="button"
             onClick={resetFilters}
             className={`group/allfilms flex h-9 w-full items-center rounded-lg text-[11px] font-bold tracking-wider transition-colors ${
-              isAllFilmsDefaultView
-                ? 'text-white'
-                : 'text-white/60 hover:bg-white/5'
-            } ${isPreviewLibraryChromeDimmed ? 'pointer-events-none opacity-[0.2]' : ''}`}
+              isPreviewLibraryChromeDimmed
+                ? 'pointer-events-none cursor-default text-white/15'
+                : isAllFilmsDefaultView
+                  ? 'text-white'
+                  : 'text-white/60 hover:bg-white/5'
+            }`}
           >
             <span
               className="grid h-full w-[198px] min-w-0 items-center"
@@ -6772,7 +6783,11 @@ export default function App() {
                     width={20}
                     height={20}
                     className={`pointer-events-none h-[20px] w-[20px] transition-opacity ${
-                      isAllFilmsDefaultView ? 'opacity-100' : 'opacity-40 group-hover/allfilms:opacity-100'
+                      isPreviewLibraryChromeDimmed
+                        ? 'opacity-[0.15]'
+                        : isAllFilmsDefaultView
+                          ? 'opacity-100'
+                          : 'opacity-40 group-hover/allfilms:opacity-100'
                     }`}
                     decoding="async"
                     aria-hidden
@@ -9796,9 +9811,9 @@ function PreviewSidebarYearRow({ year, dimmed }: { year: number; dimmed: boolean
           draggable={false}
           src="/icons/CalendarDot-hover.svg"
           alt=""
-          width={16}
-          height={16}
-          className={`pointer-events-none h-4 w-4 ${dimmed ? 'opacity-15' : 'opacity-100'}`}
+          width={20}
+          height={20}
+          className={`pointer-events-none h-5 w-5 ${dimmed ? 'opacity-15' : 'opacity-40'}`}
           decoding="async"
         />
       </span>
@@ -9827,7 +9842,7 @@ function PreviewSidebarStarRating({
   const shown = hoverRating ?? value;
   return (
     <div
-      className={`flex h-9 w-full items-center gap-2 pl-3 pr-2.5 ${disabled ? 'opacity-[0.2]' : ''}`}
+      className={`flex h-9 w-full items-center gap-2 pl-[15px] pr-2.5 ${disabled ? 'opacity-[0.2]' : ''}`}
       onMouseLeave={() => setHoverRating(null)}
     >
       <div className="flex items-center gap-0.5">
@@ -9871,36 +9886,88 @@ function PreviewSidebarStarRating({
 }
 
 /**
- * Preview 侧栏底部黑块：片名 + Play Trailer。播放中按钮 disable。
+ * Preview 侧栏底部黑块。16:9。按钮距底 32px（与垂直居中冲突时以距底为准）。
+ * 片名、连字符与 Cast 同为 12px 粗体（与侧栏 MY RATING 字号一致），颜色 #FFFFFF。
+ * 连字符后保留一个空格。Cast 溢出时按网格 marquee 速度横向轮播，播放中停止。
  *
  * @param title 现有片名字段；库里没有单独的 trailer 标题
+ * @param cast 演职员表，连接方式与网格 ` · ` 一致
+ * @param playing 正在播放时停止 Cast 轮播
  * @param disabled 播放中或预览子模式
  * @param onPlay 在同一 Preview 表面里开始播放
  */
 function PreviewSidebarTrailerBlock({
   title,
+  cast,
+  playing,
   disabled,
   dimmed,
   onPlay,
 }: {
   title: string;
+  cast: string[];
+  playing: boolean;
   disabled: boolean;
   dimmed: boolean;
   onPlay: () => void;
 }) {
+  const castLine = cast.map((name) => name.trim()).filter(Boolean).join(' · ');
+  const viewportRef = useRef<HTMLSpanElement>(null);
+  const castMeasureRef = useRef<HTMLSpanElement>(null);
+  const [marqueeSec, setMarqueeSec] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (playing || castLine.length === 0) {
+      setMarqueeSec(null);
+      return;
+    }
+    const viewport = viewportRef.current;
+    const measure = castMeasureRef.current;
+    if (!viewport || !measure) return;
+    const update = () => {
+      const width = measure.scrollWidth;
+      if (width > viewport.clientWidth + OVERFLOW_MEASURE_TOLERANCE_PX) {
+        setMarqueeSec(gridStripMarqueeDurationSec(width * 2));
+      } else {
+        setMarqueeSec(null);
+      }
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(viewport);
+    return () => observer.disconnect();
+  }, [castLine, playing]);
+
+  const scrolling = marqueeSec != null && !playing;
+  const titleTone = dimmed ? 'text-white/15' : 'text-[#FFFFFF]';
+
   return (
-    <div className="bg-black px-4 pb-4 pt-3">
+    <div className="relative aspect-video w-full bg-black px-4 pt-3">
       <p
-        className={`truncate text-[12px] font-medium ${dimmed ? 'text-white/15' : 'text-white/70'}`}
-        title={title}
+        className={`flex min-w-0 items-baseline text-[12px] font-bold leading-snug ${titleTone}`}
+        title={castLine ? `${title} - ${castLine}` : title}
       >
-        {title}
+        <span className="min-w-0 max-w-[46%] shrink truncate">{title}</span>
+        {castLine ? (
+          <span className="shrink-0 whitespace-pre">{' -\u00A0'}</span>
+        ) : null}
+        {castLine ? (
+          <span ref={viewportRef} className="min-w-0 flex-1 overflow-hidden font-bold">
+            <span
+              className="inline-flex whitespace-nowrap"
+              style={scrolling ? { animation: `marquee ${marqueeSec}s linear infinite` } : undefined}
+            >
+              <span ref={castMeasureRef}>{castLine}</span>
+              {scrolling ? <span aria-hidden>{castLine}</span> : null}
+            </span>
+          </span>
+        ) : null}
       </p>
       <button
         type="button"
         disabled={disabled}
         onClick={onPlay}
-        className="mt-3 inline-flex h-8 items-center rounded-full bg-white px-4 text-[12px] font-bold text-black transition-colors hover:bg-white/90 disabled:cursor-default disabled:bg-white/20 disabled:text-white/45"
+        className="absolute bottom-8 left-1/2 inline-flex h-8 -translate-x-1/2 items-center rounded-full bg-white px-4 text-[12px] font-bold text-black transition-colors hover:bg-white/90 disabled:cursor-default disabled:bg-white/20 disabled:text-white/45"
       >
         Play Trailer
       </button>

@@ -58,8 +58,9 @@ export function genreMixPercent(weight: number, fractional: boolean): number {
 }
 
 /**
- * Preview 要画的 Genre 行。有 `genre_mix` 时按权重降序并带百分比；
- * 没有 mix 时只显示名称。mock 仅在没有 mix 且开关打开时补一组百分比。
+ * Preview 要画的 Genre 行。有两条及以上 `genre_mix` 时按权重降序并带百分比；
+ * 只有一条权重时只显示名称。没有 mix 时也只显示名称。
+ * mock 仅在没有 mix、开关打开、且至少两个类型时补一组 5% 步进的百分比。
  *
  * @param input 已规范化的类型名，以及可选 mix
  */
@@ -69,7 +70,10 @@ export function previewGenreRows(input: {
   mockEnabled: boolean;
 }): PreviewGenreRow[] {
   const mix = sanitizeMix(input.genreMix);
-  if (mix.length > 0) {
+  if (mix.length === 1) {
+    return [{ name: mix[0]?.genre ?? '', percent: null, estimated: false }];
+  }
+  if (mix.length > 1) {
     const fractional = mix.every((entry) => entry.weight >= 0 && entry.weight <= 1);
     return [...mix]
       .sort((a, b) => b.weight - a.weight)
@@ -81,7 +85,7 @@ export function previewGenreRows(input: {
   }
 
   const names = uniqueNames(input.genres);
-  if (!input.mockEnabled || names.length === 0) {
+  if (!input.mockEnabled || names.length < 2) {
     return names.map((name) => ({ name, percent: null, estimated: false }));
   }
 
@@ -133,17 +137,27 @@ function uniqueNames(genres: string[]): string[] {
 }
 
 /**
- * mock 百分比：靠前的类型权重大，整数，合计 100。
+ * mock 百分比：靠前的类型权重大，全部是 5 的倍数，合计 100。
+ * 单个类型不在这里出百分比。
  *
- * @param count 类型个数
+ * @param count 类型个数，至少为 2
  */
 function mockPercents(count: number): number[] {
-  if (count <= 0) return [];
-  if (count === 1) return [100];
+  if (count < 2) return [];
   const raw = Array.from({ length: count }, (_, index) => count - index);
   const sum = raw.reduce((total, value) => total + value, 0);
-  const percents = raw.map((value) => Math.round((value / sum) * 100));
-  const drift = 100 - percents.reduce((total, value) => total + value, 0);
-  percents[0] = Math.max(0, (percents[0] ?? 0) + drift);
+  const percents = raw.map((value) => Math.round((value / sum) * 100 / 5) * 5);
+  let drift = 100 - percents.reduce((total, value) => total + value, 0);
+  let guard = 0;
+  while (drift !== 0 && guard < count * 4) {
+    const index = guard % count;
+    const step = drift > 0 ? 5 : -5;
+    const next = (percents[index] ?? 0) + step;
+    if (next >= 5 && next <= 95) {
+      percents[index] = next;
+      drift -= step;
+    }
+    guard += 1;
+  }
   return percents;
 }
