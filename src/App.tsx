@@ -73,6 +73,11 @@ import {
   mergeGenreSidebarOrder,
   saveGenreSidebarOrder,
 } from './lib/genreSidebarOrder';
+import {
+  isGenreMixMockEnabled,
+  previewGenreRowLabel,
+  previewGenreRows,
+} from './lib/previewSidebarMorph';
 
 /**
  * 共享库不可用时显示的本地片单。去掉三部不在当前演示库里的 seed。
@@ -2043,6 +2048,10 @@ export default function App() {
   const [isPosterPreviewOpen, setIsPosterPreviewOpen] = useState(false);
   /** 全屏海报预览：整片元数据（仅用于右侧面板与海报 URL）。 */
   const [posterPreviewMovie, setPosterPreviewMovie] = useState<Movie | null>(null);
+  /**
+   * Preview 表面内的 trailer 播放。不另开 trailer overlay，避免两个模态叠在一起。
+   */
+  const [isPreviewTrailerPlaying, setIsPreviewTrailerPlaying] = useState(false);
   /** 海报预览 Info Mode：叠层展示剧情/职员等，关闭预览时复位。 */
   const [isInfoMode, setIsInfoMode] = useState(false);
   /** Info Mode 内 Film DNA 全屏叠层（无缓存；每次点击重新请求 Edge Function）。 */
@@ -2753,6 +2762,9 @@ export default function App() {
         setLibraryStartupNotice(frame.notice);
         if (pendingFailed) setLibraryActionError('Could not connect to shared library.');
       }
+      // #region agent log
+      fetch('http://127.0.0.1:7913/ingest/e5cd787e-53b7-4053-bd9e-16e1a48d76c8',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'7f6b38'},body:JSON.stringify({sessionId:'7f6b38',hypothesisId:'A',location:'App.tsx:revealLibrary',message:'library reveal decision',data:{pendingLive:pendingLive?.length??null,pendingFailed,cache:readCachedPublicLibrary()?.length??0,seed:seedLibraryMovies().length,frameCount:frame.movies?.length??null,notice:frame.notice,tookLive:Boolean(pendingLive&&pendingLive.length>0&&frame.movies)},timestamp:Date.now()})}).catch(()=>{});
+      // #endregion
       const hydrateElapsedMs = performance.now() - libraryLoadStartedAt;
       console.info(
         `[Library] Hydrated after ${hydrateElapsedMs.toFixed(0)} ms (budget ${LIBRARY_STARTUP_BLOCK_BUDGET_MS} ms).`,
@@ -2831,6 +2843,9 @@ export default function App() {
 
       const publicMovies = await loadPublicMovies(supabase);
       pendingLive = publicMovies;
+      // #region agent log
+      fetch('http://127.0.0.1:7913/ingest/e5cd787e-53b7-4053-bd9e-16e1a48d76c8',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'7f6b38'},body:JSON.stringify({sessionId:'7f6b38',hypothesisId:'C',location:'App.tsx:loadPublicMovies',message:'shared library returned',data:{publicCount:publicMovies.length,revealed,cache:readCachedPublicLibrary()?.length??0},timestamp:Date.now()})}).catch(()=>{});
+      // #endregion
       if (publicMovies.length > 0) {
         const sorted = sortMoviesForInitialDisplay(publicMovies);
         writeCachedPublicLibrary(sorted);
@@ -2873,6 +2888,9 @@ export default function App() {
     })().catch((err) => {
       console.error('Failed to initialize Supabase:', err);
       pendingFailed = true;
+      // #region agent log
+      fetch('http://127.0.0.1:7913/ingest/e5cd787e-53b7-4053-bd9e-16e1a48d76c8',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'7f6b38'},body:JSON.stringify({sessionId:'7f6b38',hypothesisId:'A',location:'App.tsx:libraryInitCatch',message:'shared library init failed',data:{error:err instanceof Error?err.message:String(err),revealed},timestamp:Date.now()})}).catch(()=>{});
+      // #endregion
       if (revealed) {
         const frame = nextHydrationFrame({
           elapsedMs: LIBRARY_STARTUP_BLOCK_BUDGET_MS,
@@ -3376,6 +3394,7 @@ export default function App() {
     setPosterUploadError('');
     setIsPosterPreviewOpen(false);
     setPosterPreviewMovie(null);
+    setIsPreviewTrailerPlaying(false);
     setIsInfoMode(false);
     setPreviewNaturalSize(null);
     setPreviewSliderPercent(100);
@@ -3583,6 +3602,35 @@ export default function App() {
     exitFilmDnaMode,
     closePosterPreview,
   ]);
+
+  /** 预览打开时测量大图是否在视口内，并记下片库条数与侧栏 dim。 */
+  useEffect(() => {
+    if (!isPosterPreviewOpen || !posterPreviewMovie) return;
+    const measure = (phase: string) => {
+      const img = previewPosterImgRef.current;
+      const frame = posterPreviewFrameRef.current;
+      const ir = img?.getBoundingClientRect();
+      const fr = frame?.getBoundingClientRect();
+      const src = img?.currentSrc || img?.getAttribute('src') || '';
+      const genreIcon = document.querySelector('aside img[width="20"]');
+      const calendar = document.querySelector('aside img[src*="CalendarDot"]');
+      const star = document.querySelector('aside button[aria-label="1 star"]');
+      const all = [...document.querySelectorAll('aside button')].find((node) =>
+        node.textContent?.includes('All Films'),
+      );
+      const recent = [...document.querySelectorAll('aside button')].find((node) =>
+        node.textContent?.includes('Recently Added'),
+      );
+      const allImg = all?.querySelector('img');
+      const recentImg = recent?.querySelector('img');
+      // #region agent log
+      fetch('http://127.0.0.1:7913/ingest/e5cd787e-53b7-4053-bd9e-16e1a48d76c8',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'7f6b38'},body:JSON.stringify({sessionId:'7f6b38',runId:phase,hypothesisId:'D',location:'App.tsx:previewMeasure',message:'preview poster and sidebar metrics',data:{phase,title:posterPreviewMovie.title,movieCount:movies.length,cast:posterPreviewMovie.cast?.length??0,srcEmpty:!src,srcHost:src?(()=>{try{return new URL(src).host}catch{return 'relative'}})():'',natural:img?.naturalWidth??0,imgOp:img?getComputedStyle(img).opacity:null,imgW:ir?Math.round(ir.width):0,imgH:ir?Math.round(ir.height):0,imgX:ir?Math.round(ir.x):null,frameW:fr?Math.round(fr.width):0,frameH:fr?Math.round(fr.height):0,frameX:fr?Math.round(fr.x):null,frameTransform:frame?getComputedStyle(frame).transform:null,vw:window.innerWidth,genreW:genreIcon?Math.round(genreIcon.getBoundingClientRect().width):null,calendarW:calendar?Math.round(calendar.getBoundingClientRect().width):null,starCx:star?Math.round(star.getBoundingClientRect().x+star.getBoundingClientRect().width/2):null,genreCx:genreIcon?Math.round(genreIcon.getBoundingClientRect().x+genreIcon.getBoundingClientRect().width/2):null,calendarCx:calendar?Math.round(calendar.getBoundingClientRect().x+calendar.getBoundingClientRect().width/2):null,allOpacity:all?getComputedStyle(all).opacity:null,allColor:all?getComputedStyle(all).color:null,allImgOp:allImg?getComputedStyle(allImg).opacity:null,recentOpacity:recent?getComputedStyle(recent).opacity:null,recentColor:recent?getComputedStyle(recent).color:null,recentImgOp:recentImg?getComputedStyle(recentImg).opacity:null},timestamp:Date.now()})}).catch(()=>{});
+      // #endregion
+    };
+    measure('open');
+    const later = window.setTimeout(() => measure('settled'), 450);
+    return () => window.clearTimeout(later);
+  }, [isPosterPreviewOpen, isPreviewTrailerPlaying, movies.length, posterPreviewMovie]);
 
   /** 预览打开时将焦点移入 overlay；并屏蔽 Enter/Space 的默认「激活按钮」行为（预览仅响应 ESC 与 Z）。 */
   useEffect(() => {
@@ -4196,10 +4244,22 @@ export default function App() {
     [finishGenreDrag],
   );
 
-  const renderGenreSidebarRow = (genre: string, index: number) => {
-    const isDragged = genreDragFromIndex === index;
+  const sidebarRowCollapseTransition = prefersSidebarFilterReducedMotion
+    ? { duration: 0 }
+    : {
+        duration: SIDEBAR_FILTER_SECTION_REVEAL_MS / 1000,
+        ease: SIDEBAR_FILTER_SECTION_REVEAL_EASE,
+      };
+
+  const renderGenreSidebarRow = (
+    genre: string,
+    index: number,
+    options?: { label?: string; locked?: boolean; hoverNote?: string },
+  ) => {
+    const locked = options?.locked === true;
+    const isDragged = !locked && genreDragFromIndex === index;
     const reorderOffset =
-      genreDragFromIndex !== null && genreDragOverIndex !== null && !isDragged
+      !locked && genreDragFromIndex !== null && genreDragOverIndex !== null && !isDragged
         ? genreDragFromIndex < genreDragOverIndex
           ? (index > genreDragFromIndex && index <= genreDragOverIndex ? -GENRE_ITEM_PITCH : 0)
           : genreDragFromIndex > genreDragOverIndex
@@ -4210,8 +4270,15 @@ export default function App() {
       <motion.li
         key={genre}
         data-genre-index={index}
-        className="w-[200px]"
-        transition={genreDragFromIndex === null ? { duration: 0 } : { duration: 0.18, ease: 'easeOut' }}
+        className="w-[200px] overflow-hidden"
+        initial={false}
+        exit={{ height: 0, opacity: 0 }}
+        transition={{
+          height: sidebarRowCollapseTransition,
+          opacity: sidebarRowCollapseTransition,
+          y: genreDragFromIndex === null ? { duration: 0 } : { duration: 0.18, ease: 'easeOut' },
+          scale: genreDragFromIndex === null ? { duration: 0 } : { duration: 0.18, ease: 'easeOut' },
+        }}
         style={
           isDragged && genreDragPointerY !== null
             ? { y: genreDragPointerY - (genreDragRef.current?.startPointerY ?? 0), position: 'relative' as const, zIndex: 50, cursor: 'grabbing' as const }
@@ -4219,20 +4286,23 @@ export default function App() {
         }
         animate={
           isDragged
-            ? { scale: 1.02 }
-            : { y: reorderOffset, scale: 1 }
+            ? { scale: 1.02, height: 'auto', opacity: 1 }
+            : { y: reorderOffset, scale: 1, height: 'auto', opacity: 1 }
         }
       >
         <GenreSidebarItem
-          label={genre}
-          active={selectedGenres.includes(genre)}
+          label={options?.label ?? genre}
+          hoverNote={options?.hoverNote}
+          locked={locked}
+          active={!locked && selectedGenres.includes(genre)}
           onClick={() => {
+            if (locked) return;
             setIsRecentlyAddedFilter(false);
             toggleFilter(selectedGenres, genre, setSelectedGenres);
           }}
           iconSlug={genreLabelToIconSlug(genre)}
-          onHandlePointerDown={onGenreHandlePointerDown(index)}
-          isDragging={genreDragFromIndex === index}
+          onHandlePointerDown={locked ? () => {} : onGenreHandlePointerDown(index)}
+          isDragging={!locked && genreDragFromIndex === index}
           isInert={isBackgroundInert}
         />
       </motion.li>
@@ -5464,17 +5534,49 @@ export default function App() {
   const isPreviewZoomSliderDisabled =
     isPreviewZoomSliderLocked || isPreviewZoomSliderNoRange;
   const isPosterPreviewZoomControlsDisabled =
-    isPosterPreviewEnterAnimating || isPreviewZoomSliderDisabled || isPosterPreviewSubModeActive;
+    isPosterPreviewEnterAnimating ||
+    isPreviewZoomSliderDisabled ||
+    isPosterPreviewSubModeActive ||
+    (isPosterPreviewOpen && isPreviewTrailerPlaying);
 
   /** 主内容区内全屏浮层：海报预览或预告片（与侧栏/顶栏分离）。 */
   const isTrailerOverlayInMain = Boolean(selectedMovie && modalMode === 'trailer');
+  /**
+   * 海报 Preview 本身不再把整条侧栏 inert：Genre / Year / Rating 要保持原色，评分和 Play 还要能点。
+   * Trailer 播放中重新走现行 dim（inert）。
+   */
   const isBackgroundInert =
     isTrailerOverlayInMain ||
-    isPosterPreviewOpen ||
+    (isPosterPreviewOpen && isPreviewTrailerPlaying) ||
     isInfoMode ||
     isFilmDnaOpen ||
     isAddModalOpen ||
     isEditTrailerModalOpen;
+  /**
+   * 搜索、All Films、Recently Added 在 Preview 里维持现行 dim，即使用户还能操作评分。
+   */
+  const isPreviewLibraryChromeDimmed = isBackgroundInert || isPosterPreviewOpen;
+  /** 侧栏收拢读片库里的最新评分，不读打开预览时的快照。 */
+  const previewSidebarMovie = useMemo(() => {
+    if (!isPosterPreviewOpen || !posterPreviewMovie) return null;
+    return movies.find((movie) => movie.id === posterPreviewMovie.id) ?? posterPreviewMovie;
+  }, [isPosterPreviewOpen, movies, posterPreviewMovie]);
+  const isPreviewSidebarCollapsed = previewSidebarMovie != null;
+  const genreMixMockEnabled = isGenreMixMockEnabled(
+    typeof window === 'undefined' ? null : window.location,
+    typeof window === 'undefined' ? null : window.localStorage,
+  );
+  const previewGenreDisplay = useMemo(
+    () =>
+      previewSidebarMovie
+        ? previewGenreRows({
+            genres: uniqueNormalizedGenreLabels(previewSidebarMovie.genre),
+            genreMix: previewSidebarMovie.genreMix,
+            mockEnabled: genreMixMockEnabled,
+          })
+        : [],
+    [genreMixMockEnabled, previewSidebarMovie],
+  );
   const isDestructiveConfirmationOpen = Boolean(deleteMovieConfirm);
   /**
    * 预告片播放或 Add Movie 弹窗打开时锁定主工具栏（Grid/List、海报尺寸、编辑/新增），
@@ -5488,7 +5590,8 @@ export default function App() {
         ? 'Finish Add Film first'
         : null;
   const isLibraryStartupToolbarLocked = !isMoviesHydrated;
-  const isSidebarToggleDisabled = isBackgroundInert || isLibraryStartupToolbarLocked;
+  const isSidebarToggleDisabled =
+    isBackgroundInert || isPosterPreviewOpen || isLibraryStartupToolbarLocked;
   const isLibraryToolbarLocked =
     mainLibraryToolbarLockReason != null || isLibraryStartupToolbarLocked;
   /** 加载期仅锁定 Grid/List/编辑/海报尺，Add Film 仍可用。 */
@@ -6054,7 +6157,9 @@ export default function App() {
         onMouseLeave={() => {
           if (isFullscreenLayout) setFullscreenTrafficReveal(false);
         }}
-        onPointerDownCapture={isBackgroundInert ? undefined : onShellPointerDownCloseScopedOverlays}
+        onPointerDownCapture={
+          isBackgroundInert || isPosterPreviewOpen ? undefined : onShellPointerDownCloseScopedOverlays
+        }
       >
         <div
           className={`flex items-center gap-2 transition-opacity duration-150 ease-out ${
@@ -6170,14 +6275,16 @@ export default function App() {
             isBackgroundInert ? 'pointer-events-none cursor-default' : ''
           }`}
           inert={isBackgroundInert ? true : undefined}
-          onPointerDownCapture={isBackgroundInert ? undefined : onShellPointerDownCloseScopedOverlays}
+          onPointerDownCapture={
+            isBackgroundInert || isPosterPreviewOpen ? undefined : onShellPointerDownCloseScopedOverlays
+          }
         >
         {/* Spacer for Window Controls (Axis A) */}
         <div className="h-[42px] flex-shrink-0 w-full" />
         
         {/* Sidebar Header / Search (Axis B) */}
         <div className="h-12 flex items-center pl-[9px] pr-4 min-w-[223px] flex-shrink-0">
-          <div className="relative group w-full">
+          <div className={`relative group w-full ${isPreviewLibraryChromeDimmed ? 'pointer-events-none' : ''}`}>
             {/* 16×16 素材缩放到 14×14，与原先 lucide Search size={14} 一致。 */}
             <img draggable={false}
               src="/icons/search.svg"
@@ -6185,7 +6292,7 @@ export default function App() {
               width={14}
               height={14}
               className={`pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 ${
-                isBackgroundInert ? 'opacity-15' : 'opacity-40'
+                isPreviewLibraryChromeDimmed ? 'opacity-15' : 'opacity-40'
               }`}
               aria-hidden
             />
@@ -6197,7 +6304,7 @@ export default function App() {
               onChange={(e) => setSearchQuery(e.target.value)}
               className={`w-full h-[36px] bg-black/30 border-2 border-transparent rounded-[18px] py-0 pl-8 pr-8 text-[13px] font-normal transition-all text-white shadow-inner focus:border-[#E99896] focus:ring-0 focus:outline-none ${
 
-                isBackgroundInert ? 'placeholder:text-white/10' : 'placeholder:text-white/20'
+                isPreviewLibraryChromeDimmed ? 'placeholder:text-white/10' : 'placeholder:text-white/20'
 
               }`}
             />
@@ -6205,7 +6312,7 @@ export default function App() {
               <ClearSearchButton
                 iconSize={14}
                 className={`absolute right-2.5 top-1/2 -translate-y-1/2 flex h-3.5 w-3.5 items-center justify-center rounded-full ${
-                  isBackgroundInert ? 'opacity-[0.2]' : ''
+                  isPreviewLibraryChromeDimmed ? 'opacity-[0.2]' : ''
                 }`}
                 onClear={() => {
                   setSearchQuery('');
@@ -6217,7 +6324,7 @@ export default function App() {
         </div>
         <div
           className={`flex h-6 min-w-[223px] flex-shrink-0 items-center justify-between px-6 text-[11px] font-medium text-white/40 ${
-            isBackgroundInert ? 'opacity-[0.2]' : ''
+            isPreviewLibraryChromeDimmed ? 'pointer-events-none opacity-[0.2]' : ''
           }`}
         >
           {activeFilterCount > 0 ? (
@@ -6258,17 +6365,23 @@ export default function App() {
                   ease: SIDEBAR_FILTER_SECTION_REVEAL_EASE,
                   delay: getStaggerDelaySec(0),
                 }}
-                onClick={() => toggleSection('genre')}
+                onClick={() => {
+                  if (isPreviewSidebarCollapsed) return;
+                  toggleSection('genre');
+                }}
                 disabled={!isMoviesHydrated}
                 tabIndex={isMoviesHydrated ? 0 : -1}
-                aria-disabled={!isMoviesHydrated}
-                className="sticky top-0 z-30 flex h-6 w-[198px] items-center justify-between pl-2.5 pr-2 text-[12px] font-bold text-white/40 uppercase tracking-wider mb-1.5 group bg-[var(--film-sidebar-bg)] hover:text-white/60 transition-colors disabled:cursor-default"
+                aria-disabled={!isMoviesHydrated || isPreviewSidebarCollapsed}
+                className={`sticky top-0 z-30 flex h-6 w-[198px] items-center justify-between pl-2.5 pr-2 text-[12px] font-bold text-white/40 uppercase tracking-wider mb-1.5 group bg-[var(--film-sidebar-bg)] transition-colors disabled:cursor-default ${
+                  isPreviewSidebarCollapsed ? 'cursor-default' : 'hover:text-white/60'
+                }`}
               >
                 {!isSectionLabelReady('genre') ? (
                   <SidebarSectionLabelShimmer label="Genre" />
                 ) : (
                   <span>Genre</span>
                 )}
+                {isPreviewSidebarCollapsed ? null : (
                 <motion.div
                   className={`shrink-0 ${isBackgroundInert ? 'opacity-[0.375]' : ''}`}
                   initial={{ rotate: 0 }}
@@ -6280,12 +6393,13 @@ export default function App() {
                 >
                   <ChevronRight size={16} strokeWidth={2.5} />
                 </motion.div>
+                )}
               </motion.button>
               <motion.div
                 initial={false}
                 animate={{ 
-                  height: isSidebarDynamicFilterExpanded('genre') ? 'auto' : 0,
-                  opacity: isSidebarDynamicFilterExpanded('genre') ? 1 : 0,
+                  height: isPreviewSidebarCollapsed || isSidebarDynamicFilterExpanded('genre') ? 'auto' : 0,
+                  opacity: isPreviewSidebarCollapsed || isSidebarDynamicFilterExpanded('genre') ? 1 : 0,
                 }}
                 transition={{
                   duration: prefersSidebarFilterReducedMotion
@@ -6304,12 +6418,26 @@ export default function App() {
                   onPointerUp={onGenreListPointerUp}
                   onPointerCancel={onGenreListPointerCancel}
                 >
-                  {primaryGenres.map(renderGenreSidebarRow)}
-                  {areGenreExtraRowsMounted ? (
-                    <li
-                      className={`genre-extra-rows ${
+                  <AnimatePresence initial={false}>
+                  {isPreviewSidebarCollapsed
+                    ? previewGenreDisplay.map((row, index) =>
+                        renderGenreSidebarRow(row.name, index, {
+                          label: previewGenreRowLabel(row),
+                          locked: true,
+                          hoverNote: row.estimated ? 'AI estimated' : undefined,
+                        }),
+                      )
+                    : primaryGenres.map(renderGenreSidebarRow)}
+                  {!isPreviewSidebarCollapsed && areGenreExtraRowsMounted ? (
+                    <motion.li
+                      key="genre-extra"
+                      className={`genre-extra-rows overflow-hidden ${
                         isGenreListExpanded ? 'is-expanded' : ''
                       } ${areGenreExtraRowsCollapsing ? 'is-collapsing' : ''}`}
+                      initial={{ height: 0, opacity: 0 }}
+                      animate={{ height: 'auto', opacity: 1 }}
+                      exit={{ height: 0, opacity: 0 }}
+                      transition={sidebarRowCollapseTransition}
                       style={
                         {
                           '--genre-extra-rows-height': `${extraGenres.length * GENRE_ITEM_PITCH}px`,
@@ -6328,9 +6456,17 @@ export default function App() {
                       <ul className="space-y-0.5">
                         {extraGenres.map((genre, index) => renderGenreSidebarRow(genre, index + 7))}
                       </ul>
-                    </li>
+                    </motion.li>
                   ) : null}
-                  <li className={`w-[198px] ${isBackgroundInert ? 'opacity-[0.2]' : ''}`}>
+                  {!isPreviewSidebarCollapsed ? (
+                  <motion.li
+                    key="genre-show-more"
+                    className={`w-[198px] overflow-hidden ${isBackgroundInert ? 'opacity-[0.2]' : ''}`}
+                    initial={{ height: 0, opacity: 0 }}
+                    animate={{ height: 'auto', opacity: 1 }}
+                    exit={{ height: 0, opacity: 0 }}
+                    transition={sidebarRowCollapseTransition}
+                  >
                     {areGenreExtraRowsMounted ? (
                       <button
                         type="button"
@@ -6370,7 +6506,9 @@ export default function App() {
                         <span>{`Show ${extraGenres.length} more`}</span>
                       </button>
                     )}
-                  </li>
+                  </motion.li>
+                  ) : null}
+                  </AnimatePresence>
                 </ul>
               </motion.div>
             </div>
@@ -6387,17 +6525,23 @@ export default function App() {
                   ease: SIDEBAR_FILTER_SECTION_REVEAL_EASE,
                   delay: getStaggerDelaySec(1),
                 }}
-                onClick={() => toggleSection('year')}
+                onClick={() => {
+                  if (isPreviewSidebarCollapsed) return;
+                  toggleSection('year');
+                }}
                 disabled={!isMoviesHydrated}
                 tabIndex={isMoviesHydrated ? 0 : -1}
-                aria-disabled={!isMoviesHydrated}
-                className="sticky top-0 z-10 flex h-6 w-[198px] items-center justify-between pl-2.5 pr-2 text-[12px] font-bold text-white/40 uppercase tracking-wider mb-1.5 group bg-[var(--film-sidebar-bg)] hover:text-white/60 transition-colors disabled:cursor-default"
+                aria-disabled={!isMoviesHydrated || isPreviewSidebarCollapsed}
+                className={`sticky top-0 z-10 flex h-6 w-[198px] items-center justify-between pl-2.5 pr-2 text-[12px] font-bold text-white/40 uppercase tracking-wider mb-1.5 group bg-[var(--film-sidebar-bg)] transition-colors disabled:cursor-default ${
+                  isPreviewSidebarCollapsed ? 'cursor-default' : 'hover:text-white/60'
+                }`}
               >
                 {!isSectionLabelReady('year') ? (
                   <SidebarSectionLabelShimmer label="Year" />
                 ) : (
                   <span>Year</span>
                 )}
+                {isPreviewSidebarCollapsed ? null : (
                 <motion.div
                   className={`shrink-0 ${isBackgroundInert ? 'opacity-[0.375]' : ''}`}
                   initial={{ rotate: 0 }}
@@ -6409,12 +6553,13 @@ export default function App() {
                 >
                   <ChevronRight size={16} strokeWidth={2.5} />
                 </motion.div>
+                )}
               </motion.button>
               <motion.div
                 initial={false}
                 animate={{ 
-                  height: isSidebarDynamicFilterExpanded('year') ? 'auto' : 0,
-                  opacity: isSidebarDynamicFilterExpanded('year') ? 1 : 0,
+                  height: isPreviewSidebarCollapsed || isSidebarDynamicFilterExpanded('year') ? 'auto' : 0,
+                  opacity: isPreviewSidebarCollapsed || isSidebarDynamicFilterExpanded('year') ? 1 : 0,
                 }}
                 transition={{
                   duration: prefersSidebarFilterReducedMotion
@@ -6426,7 +6571,23 @@ export default function App() {
                 className="overflow-hidden w-[203px]"
               >
                 <ul className="space-y-0.5 w-[203px]">
-                  {years.map((year, index) => {
+                  <AnimatePresence initial={false}>
+                  {isPreviewSidebarCollapsed && previewSidebarMovie ? (
+                    <motion.li
+                      key={`preview-year-${previewSidebarMovie.year}`}
+                      className="w-[203px] overflow-hidden"
+                      initial={{ height: 0, opacity: 0 }}
+                      animate={{ height: 'auto', opacity: 1 }}
+                      exit={{ height: 0, opacity: 0 }}
+                      transition={sidebarRowCollapseTransition}
+                    >
+                      <PreviewSidebarYearRow
+                        year={previewSidebarMovie.year}
+                        dimmed={isBackgroundInert}
+                      />
+                    </motion.li>
+                  ) : (
+                  years.map((year, index) => {
                     const active = selectedYears.includes(year);
                     const nextActive = index < years.length - 1 && selectedYears.includes(years[index + 1]);
                     const highlighted = active || hoveredYearIndex === index;
@@ -6440,7 +6601,14 @@ export default function App() {
                             ? 'short-before'
                             : 'normal';
                     return (
-                    <li key={year} className="w-[203px]">
+                    <motion.li
+                      key={year}
+                      className="w-[203px] overflow-hidden"
+                      initial={{ height: 0, opacity: 0 }}
+                      animate={{ height: 'auto', opacity: 1 }}
+                      exit={{ height: 0, opacity: 0 }}
+                      transition={sidebarRowCollapseTransition}
+                    >
                       <SidebarYearTimelineFilterRow
                         label={year}
                         count={yearMovieCounts.get(year) ?? 0}
@@ -6452,9 +6620,11 @@ export default function App() {
                         onMouseEnter={() => setHoveredYearIndex(index)}
                         onMouseLeave={() => setHoveredYearIndex(null)}
                       />
-                    </li>
+                    </motion.li>
                     );
-                  })}
+                  })
+                  )}
+                  </AnimatePresence>
                 </ul>
               </motion.div>
             </div>
@@ -6471,17 +6641,23 @@ export default function App() {
                   ease: SIDEBAR_FILTER_SECTION_REVEAL_EASE,
                   delay: getStaggerDelaySec(2),
                 }}
-                onClick={() => toggleSection('ratings')}
+                onClick={() => {
+                  if (isPreviewSidebarCollapsed) return;
+                  toggleSection('ratings');
+                }}
                 disabled={!isMoviesHydrated}
                 tabIndex={isMoviesHydrated ? 0 : -1}
-                aria-disabled={!isMoviesHydrated}
-                className="sticky top-0 z-10 flex h-6 w-[198px] items-center justify-between pl-2.5 pr-2 text-[12px] font-bold text-white/40 uppercase tracking-wider mb-1.5 group bg-[var(--film-sidebar-bg)] hover:text-white/60 transition-colors disabled:cursor-default"
+                aria-disabled={!isMoviesHydrated || isPreviewSidebarCollapsed}
+                className={`sticky top-0 z-10 flex h-6 w-[198px] items-center justify-between pl-2.5 pr-2 text-[12px] font-bold text-white/40 uppercase tracking-wider mb-1.5 group bg-[var(--film-sidebar-bg)] transition-colors disabled:cursor-default ${
+                  isPreviewSidebarCollapsed ? 'cursor-default' : 'hover:text-white/60'
+                }`}
               >
                 {!isSectionLabelReady('ratings') ? (
                   <SidebarSectionLabelShimmer label="My Rating" />
                 ) : (
                   <span>My Rating</span>
                 )}
+                {isPreviewSidebarCollapsed ? null : (
                 <motion.div
                   className={`shrink-0 ${isBackgroundInert ? 'opacity-[0.375]' : ''}`}
                   initial={{ rotate: 0 }}
@@ -6493,12 +6669,13 @@ export default function App() {
                 >
                   <ChevronRight size={16} strokeWidth={2.5} />
                 </motion.div>
+                )}
               </motion.button>
               <motion.div
                 initial={false}
                 animate={{ 
-                  height: isSidebarDynamicFilterExpanded('ratings') ? 'auto' : 0,
-                  opacity: isSidebarDynamicFilterExpanded('ratings') ? 1 : 0,
+                  height: isPreviewSidebarCollapsed || isSidebarDynamicFilterExpanded('ratings') ? 'auto' : 0,
+                  opacity: isPreviewSidebarCollapsed || isSidebarDynamicFilterExpanded('ratings') ? 1 : 0,
                 }}
                 transition={{
                   duration: prefersSidebarFilterReducedMotion
@@ -6510,8 +6687,32 @@ export default function App() {
                 className="overflow-hidden w-[203px]"
               >
                 <ul className="space-y-0.5 w-[203px]">
-                  {ratings.map((rating) => (
-                    <li key={rating} className="w-[203px]">
+                  <AnimatePresence initial={false}>
+                  {isPreviewSidebarCollapsed && previewSidebarMovie ? (
+                    <motion.li
+                      key="preview-rating"
+                      className="w-[203px] overflow-hidden"
+                      initial={{ height: 0, opacity: 0 }}
+                      animate={{ height: 'auto', opacity: 1 }}
+                      exit={{ height: 0, opacity: 0 }}
+                      transition={sidebarRowCollapseTransition}
+                    >
+                      <PreviewSidebarStarRating
+                        value={previewSidebarMovie.personalRating || 0}
+                        disabled={isBackgroundInert}
+                        onChange={(nextRating) => handleRatingChange(previewSidebarMovie.id, nextRating)}
+                      />
+                    </motion.li>
+                  ) : (
+                  ratings.map((rating) => (
+                    <motion.li
+                      key={rating}
+                      className="w-[203px] overflow-hidden"
+                      initial={{ height: 0, opacity: 0 }}
+                      animate={{ height: 'auto', opacity: 1 }}
+                      exit={{ height: 0, opacity: 0 }}
+                      transition={sidebarRowCollapseTransition}
+                    >
                       <SidebarMyRatingFilterRow
                         rating={rating}
                         count={ratingMovieCounts.get(rating) ?? 0}
@@ -6519,8 +6720,10 @@ export default function App() {
                         isInert={isBackgroundInert}
                         onClick={() => toggleFilter(selectedRatings, rating, setSelectedRatings)}
                       />
-                    </li>
-                  ))}
+                    </motion.li>
+                  ))
+                  )}
+                  </AnimatePresence>
                 </ul>
               </motion.div>
             </div>
@@ -6528,7 +6731,24 @@ export default function App() {
           </nav>
         </div>
 
-	        <div className="mt-auto flex-shrink-0 border-t border-white/5 pb-2 pl-1 pr-4 pt-4 min-w-[242px]">
+        <div className="mt-auto flex-shrink-0 min-w-[242px]">
+          {isPreviewSidebarCollapsed && previewSidebarMovie ? (
+            <PreviewSidebarTrailerBlock
+              title={previewSidebarMovie.title}
+              dimmed={isBackgroundInert}
+              disabled={
+                isPreviewTrailerPlaying ||
+                isPosterPreviewEnterAnimating ||
+                isPosterPreviewSubModeActive ||
+                isAwaitingPosterApplyConfirm ||
+                isBackgroundInert
+              }
+              onPlay={() => {
+                setIsPreviewTrailerPlaying(true);
+              }}
+            />
+          ) : null}
+	        <div className="border-t border-white/5 pb-2 pl-1 pr-4 pt-4">
           <button
             type="button"
             onClick={resetFilters}
@@ -6536,7 +6756,7 @@ export default function App() {
               isAllFilmsDefaultView
                 ? 'text-white'
                 : 'text-white/60 hover:bg-white/5'
-            } ${isBackgroundInert ? 'opacity-[0.2]' : ''}`}
+            } ${isPreviewLibraryChromeDimmed ? 'pointer-events-none opacity-[0.2]' : ''}`}
           >
             <span
               className="grid h-full w-[198px] min-w-0 items-center"
@@ -6594,7 +6814,7 @@ export default function App() {
                 : isRecentlyAddedFilter
                 ? 'text-white'
                 : 'text-white/60 hover:bg-white/5'
-            } ${isBackgroundInert && !isRecentlyAddedDisabled ? 'opacity-[0.2]' : ''}`}
+            } ${isPreviewLibraryChromeDimmed && !isRecentlyAddedDisabled ? 'pointer-events-none opacity-[0.2]' : ''}`}
           >
             <span
               className="grid h-full w-[198px] min-w-0 items-center"
@@ -6630,6 +6850,7 @@ export default function App() {
             </span>
           </button>
         </div>
+        </div>
 
       </aside>
 
@@ -6642,7 +6863,7 @@ export default function App() {
           }`}
           inert={isBackgroundInert && !isPosterPreviewOpen ? true : undefined}
           onPointerDownCapture={
-            isBackgroundInert ? undefined : onShellPointerDownCloseScopedOverlays
+            isBackgroundInert || isPosterPreviewOpen ? undefined : onShellPointerDownCloseScopedOverlays
           }
         >
           {/**
@@ -6680,7 +6901,7 @@ export default function App() {
                 <div className="flex h-9 min-w-[5.5rem] shrink-0 items-center justify-start gap-2">
                   <button
                     type="button"
-                    disabled={isPosterPreviewChromeLocked}
+                    disabled={isPosterPreviewChromeLocked || isPreviewTrailerPlaying}
                     onClick={() => closePreviewWithShrink()}
                     className="group/backprev relative p-1.5 rounded-md text-white/80 transition-colors hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-white/80"
                     title={
@@ -6701,7 +6922,7 @@ export default function App() {
                         width={18}
                         height={18}
                         className={`pointer-events-none h-[18px] w-[18px] transition-opacity ${
-                          isPosterPreviewChromeLocked
+                          isPosterPreviewChromeLocked || isPreviewTrailerPlaying
                             ? 'opacity-15'
                             : 'opacity-40 group-hover/backprev:opacity-100'
                         }`}
@@ -6717,7 +6938,8 @@ export default function App() {
                       isAwaitingPosterApplyConfirm ||
                       !posterPreviewMovie.title?.trim() ||
                       (isFilmDnaOpen && filmDnaStatus === 'loading') ||
-                      isFilmDnaExiting
+                      isFilmDnaExiting ||
+                      isPreviewTrailerPlaying
                     }
                     onPointerDownCapture={(e) => e.stopPropagation()}
                     onClick={(e) => {
@@ -6735,7 +6957,8 @@ export default function App() {
                       isAwaitingPosterApplyConfirm ||
                       !posterPreviewMovie.title?.trim() ||
                       (isFilmDnaOpen && filmDnaStatus === 'loading') ||
-                      isFilmDnaExiting
+                      isFilmDnaExiting ||
+                      isPreviewTrailerPlaying
                         ? 'text-white/25'
                         : isFilmDnaOpen
                           ? 'bg-[#EA9794] text-black hover:bg-[#E08A87]'
@@ -6747,7 +6970,8 @@ export default function App() {
                       isAwaitingPosterApplyConfirm ||
                       !posterPreviewMovie.title?.trim() ||
                       (isFilmDnaOpen && filmDnaStatus === 'loading') ||
-                      isFilmDnaExiting ? (
+                      isFilmDnaExiting ||
+                      isPreviewTrailerPlaying ? (
                         <img
                           draggable={false}
                           src="/icons/film-dna.svg"
@@ -6785,7 +7009,12 @@ export default function App() {
                   </button>
                   <button
                     type="button"
-                    disabled={isPosterPreviewEnterAnimating || isAwaitingPosterApplyConfirm || isFilmDnaOpen}
+                    disabled={
+                      isPosterPreviewEnterAnimating ||
+                      isAwaitingPosterApplyConfirm ||
+                      isFilmDnaOpen ||
+                      isPreviewTrailerPlaying
+                    }
                     onPointerDownCapture={(e) => e.stopPropagation()}
                     onClick={(e) => {
                       e.stopPropagation();
@@ -6796,7 +7025,10 @@ export default function App() {
                     aria-label={isInfoMode ? 'Exit info mode' : 'Film info'}
                     aria-pressed={isInfoMode}
                     className={`group/infoprev relative p-1.5 rounded-md transition-colors disabled:cursor-not-allowed disabled:opacity-100 ${
-                      isPosterPreviewEnterAnimating || isAwaitingPosterApplyConfirm || isFilmDnaOpen
+                      isPosterPreviewEnterAnimating ||
+                      isAwaitingPosterApplyConfirm ||
+                      isFilmDnaOpen ||
+                      isPreviewTrailerPlaying
                         ? 'text-white/25'
                         : isInfoMode
                           ? 'bg-[#EA9794] text-black hover:bg-[#E08A87]'
@@ -6804,7 +7036,7 @@ export default function App() {
                     }`}
                   >
                     <span className="relative block h-[20px] w-[20px] shrink-0">
-                      {isPosterPreviewEnterAnimating || isAwaitingPosterApplyConfirm || isFilmDnaOpen ? (
+                      {isPosterPreviewEnterAnimating || isAwaitingPosterApplyConfirm || isFilmDnaOpen || isPreviewTrailerPlaying ? (
                         <img draggable={false}
                           src="/icons/info.svg"
                           alt=""
@@ -7211,7 +7443,7 @@ export default function App() {
                 <>
                 <button
                   type="button"
-                  disabled={isPosterPreviewChromeLocked}
+                  disabled={isPosterPreviewChromeLocked || isPreviewTrailerPlaying}
                   /**
                    * 父级 toolbar 在 capture 阶段挂了 `onShellPointerDownCloseScopedOverlays`，
                    * 会在 trailer / blur 抖动场景下重渲该按钮所在子树，导致首次 click 丢失。
@@ -7245,7 +7477,7 @@ export default function App() {
                 >
                   {/* 禁用态：`upload-poster-disabled.svg` 已含 fill-opacity；按钮不再叠加 disabled:opacity-* */}
                   <span className="relative block h-[20px] w-[20px] shrink-0">
-                    {isPosterPreviewChromeLocked ? (
+                    {isPosterPreviewChromeLocked || isPreviewTrailerPlaying ? (
                       <img draggable={false}
                         src="/icons/upload-poster-disabled.svg"
                         alt=""
@@ -7444,7 +7676,7 @@ export default function App() {
           ) : null}
           <div
             ref={!isListViewRowsScrollSplit ? mainLibraryScrollRef : undefined}
-            inert={isBackgroundInert ? true : undefined}
+            inert={isBackgroundInert || isPosterPreviewOpen ? true : undefined}
             className={`${
               isListViewRowsScrollSplit
                 ? 'flex h-full min-h-0 flex-col overflow-hidden overflow-x-hidden'
@@ -7453,7 +7685,7 @@ export default function App() {
                       ? 'overflow-hidden'
                       : 'overflow-y-auto'
                   }`
-            } ${isBackgroundInert ? 'pointer-events-none cursor-default' : ''} ${
+            } ${isBackgroundInert || isPosterPreviewOpen ? 'pointer-events-none cursor-default' : ''} ${
               !isMoviesHydrated ? 'pointer-events-none' : ''
             }`}
           >
@@ -7839,7 +8071,7 @@ export default function App() {
 
       {/* 预告片：仅覆盖主内容区（与海报预览同宿主），侧栏/顶栏可点且先关预告片 */}
       <AnimatePresence>
-        {selectedMovie && modalMode === 'trailer' && (
+        {selectedMovie && modalMode === 'trailer' && !isPreviewTrailerPlaying && (
           <motion.div
             key={`trailer-overlay-${selectedMovie.id}`}
             inert={isEditTrailerModalOpen ? true : undefined}
@@ -7967,6 +8199,11 @@ export default function App() {
                 if (e.target !== e.currentTarget) return;
                 if (isPosterPreviewEnterAnimating) return;
                 if (isAwaitingPosterApplyConfirm || isPosterPreviewSubModeActive) return;
+                if (isPreviewTrailerPlaying) {
+                  setIsPreviewTrailerPlaying(false);
+                  if (!isEditTrailerModalOpen) setSelectedMovie(null);
+                  return;
+                }
                 closePosterPreview();
               }}
               onWheel={(e) => {
@@ -7980,8 +8217,8 @@ export default function App() {
               <div
                 ref={posterPreviewFrameRef}
                 className="pointer-events-none relative shrink-0 overflow-hidden"
-                style={
-                  posterPreviewLayout
+                style={(() => {
+                  const size = posterPreviewLayout
                     ? {
                         width: posterPreviewLayout.maxW,
                         height: posterPreviewLayout.maxH,
@@ -7991,8 +8228,16 @@ export default function App() {
                           width: previewPosterFrameFallback.maxW,
                           height: previewPosterFrameFallback.maxH,
                         }
-                      : { width: 'min(100%, 560px)', height: 'min(85dvh, 920px)' }
-                }
+                      : { width: 'min(100%, 560px)', height: 'min(85dvh, 920px)' };
+                  const reduceMotion =
+                    typeof window !== 'undefined' &&
+                    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+                  return {
+                    ...size,
+                    transform: isPreviewTrailerPlaying ? 'translateX(100vw)' : 'translateX(0px)',
+                    transition: `transform ${reduceMotion ? 0 : POSTER_PREVIEW_ENTER_TRANSITION_MS}ms ${POSTER_PREVIEW_ENTER_EASING}`,
+                  };
+                })()}
                 onWheel={(e) => {
                   if (isPosterPreviewEnterAnimating) return;
                   if (isPosterPreviewSubModeActive) return;
@@ -8478,6 +8723,19 @@ export default function App() {
                   />
               </div>
             </div>
+            <AnimatePresence>
+              {isPreviewTrailerPlaying && previewSidebarMovie ? (
+                <PreviewSurfaceTrailer
+                  movie={previewSidebarMovie}
+                  onEditUrl={() => {
+                    setSelectedMovie(previewSidebarMovie);
+                    openEditTrailerModal();
+                  }}
+                  getEmbedUrl={getYouTubeEmbedUrl}
+                  getEmbedSrc={getTrailerEmbedSrc}
+                />
+              ) : null}
+            </AnimatePresence>
           </motion.div>
         )}
       </AnimatePresence>
@@ -9518,6 +9776,231 @@ const SIDEBAR_MY_RATING_HOVER_LABEL_UPPER: Record<number, string> = {
   4: 'RECOMMENDED',
   5: 'EXCELLENT',
 };
+
+/**
+ * Preview 侧栏年份行：日历图标来自 `public/icons/CalendarDot-hover.svg`，条目不可筛选。
+ *
+ * @param year 本片年份
+ * @param dimmed Trailer 播放时沿用现行 inert 色
+ */
+function PreviewSidebarYearRow({ year, dimmed }: { year: number; dimmed: boolean }) {
+  return (
+    <div
+      className={`flex h-9 w-full items-center rounded-md pl-3 pr-2.5 text-left text-[13px] font-medium ${
+        dimmed ? 'text-white/15' : 'text-white/70'
+      }`}
+      aria-disabled="true"
+    >
+      <span className="mr-[10px] flex h-5 w-5 shrink-0 items-center justify-center">
+        <img
+          draggable={false}
+          src="/icons/CalendarDot-hover.svg"
+          alt=""
+          width={16}
+          height={16}
+          className={`pointer-events-none h-4 w-4 ${dimmed ? 'opacity-15' : 'opacity-100'}`}
+          decoding="async"
+        />
+      </span>
+      <span>{year}</span>
+    </div>
+  );
+}
+
+/**
+ * Preview 侧栏原位置的整数星。点同一颗星清除为 0，与海报卡片评分一致。不提供半星。
+ *
+ * @param value 当前 `personalRating`
+ * @param disabled Trailer / 其它 inert 态不可改
+ * @param onChange 走现有 `handleRatingChange`
+ */
+function PreviewSidebarStarRating({
+  value,
+  disabled,
+  onChange,
+}: {
+  value: number;
+  disabled: boolean;
+  onChange: (nextRating: number) => void;
+}) {
+  const [hoverRating, setHoverRating] = useState<number | null>(null);
+  const shown = hoverRating ?? value;
+  return (
+    <div
+      className={`flex h-9 w-full items-center gap-2 pl-3 pr-2.5 ${disabled ? 'opacity-[0.2]' : ''}`}
+      onMouseLeave={() => setHoverRating(null)}
+    >
+      <div className="flex items-center gap-0.5">
+        {[1, 2, 3, 4, 5].map((star) => {
+          const filled = shown > 0 && star <= shown;
+          return (
+            <button
+              key={star}
+              type="button"
+              disabled={disabled}
+              aria-label={star === 1 ? '1 star' : `${star} stars`}
+              onMouseEnter={() => {
+                if (!disabled) setHoverRating(star);
+              }}
+              onClick={(event) => {
+                event.stopPropagation();
+                if (disabled) return;
+                onChange(star === value ? 0 : star);
+              }}
+              className="cursor-pointer transition-transform duration-300 ease-out hover:scale-110 focus:outline-none disabled:cursor-default disabled:hover:scale-100"
+            >
+              <Star
+                size={14}
+                fill={filled ? '#EB9692' : 'none'}
+                stroke={filled ? '#EB9692' : '#D4AF37'}
+                className={filled ? undefined : shown === 0 ? 'opacity-30' : 'opacity-50'}
+              />
+            </button>
+          );
+        })}
+      </div>
+      <span
+        className={`text-[10px] font-bold uppercase tracking-[0.1em] text-[#D4AF37] ${
+          hoverRating !== null && !disabled ? 'opacity-100' : 'opacity-0'
+        }`}
+      >
+        {hoverRating !== null ? SIDEBAR_MY_RATING_HOVER_LABEL_UPPER[hoverRating] : '\u00a0'}
+      </span>
+    </div>
+  );
+}
+
+/**
+ * Preview 侧栏底部黑块：片名 + Play Trailer。播放中按钮 disable。
+ *
+ * @param title 现有片名字段；库里没有单独的 trailer 标题
+ * @param disabled 播放中或预览子模式
+ * @param onPlay 在同一 Preview 表面里开始播放
+ */
+function PreviewSidebarTrailerBlock({
+  title,
+  disabled,
+  dimmed,
+  onPlay,
+}: {
+  title: string;
+  disabled: boolean;
+  dimmed: boolean;
+  onPlay: () => void;
+}) {
+  return (
+    <div className="bg-black px-4 pb-4 pt-3">
+      <p
+        className={`truncate text-[12px] font-medium ${dimmed ? 'text-white/15' : 'text-white/70'}`}
+        title={title}
+      >
+        {title}
+      </p>
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={onPlay}
+        className="mt-3 inline-flex h-8 items-center rounded-full bg-white px-4 text-[12px] font-bold text-black transition-colors hover:bg-white/90 disabled:cursor-default disabled:bg-white/20 disabled:text-white/45"
+      >
+        Play Trailer
+      </button>
+    </div>
+  );
+}
+
+/**
+ * 嵌在 Preview overlay 里的 trailer，不另挂一层模态。
+ * Edit Trailer URL 保持可点。点周围 blur 由外层 backdrop 退出播放。
+ */
+function PreviewSurfaceTrailer({
+  movie,
+  onEditUrl,
+  getEmbedUrl,
+  getEmbedSrc,
+}: {
+  movie: Movie;
+  onEditUrl: () => void;
+  getEmbedUrl: (url: string) => string;
+  getEmbedSrc: (url: string) => string;
+}) {
+  const embedUrl = getEmbedUrl(movie.trailerUrl);
+  const isEmbeddable = embedUrl.includes('/embed/');
+  return (
+    <motion.div
+      key="preview-surface-trailer"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={MAIN_MODAL_OVERLAY_TRANSITION}
+      className="pointer-events-none absolute inset-0 z-[3] flex items-center justify-center p-4 md:p-8"
+    >
+      <div className="pointer-events-none flex w-full max-w-5xl flex-col items-center gap-4">
+        <motion.div
+          initial={{ scale: 0.9, opacity: 0, y: 20 }}
+          animate={{ scale: 1, opacity: 1, y: 0 }}
+          exit={{ scale: 0.9, opacity: 0, y: 20 }}
+          transition={MAIN_MODAL_PANEL_TRANSITION}
+          onClick={(event) => event.stopPropagation()}
+          className="pointer-events-auto relative aspect-video w-full cursor-default overflow-hidden bg-black shadow-[0_0_100px_rgba(255,255,255,0.1)]"
+        >
+          {isEmbeddable ? (
+            <iframe
+              src={getEmbedSrc(movie.trailerUrl)}
+              title={`${movie.title} Trailer`}
+              className="h-full w-full border-none"
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+              allowFullScreen
+            />
+          ) : (
+            <div className="flex h-full w-full flex-col items-center justify-center bg-zinc-900 p-8 text-center">
+              <Film size={48} className="mb-4 text-white/20" />
+              <h3 className="mb-2 text-xl font-bold">Trailer Not Found</h3>
+              <p className="mb-6 text-white/60">{"We couldn't find a direct trailer for this film."}</p>
+              {movie.trailerUrl ? (
+                <a
+                  href={movie.trailerUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center gap-2 rounded-full bg-white px-8 py-3 font-bold text-black transition-colors hover:bg-white/90"
+                  onClick={(event) => event.stopPropagation()}
+                >
+                  Search on YouTube
+                </a>
+              ) : null}
+            </div>
+          )}
+        </motion.div>
+        <motion.button
+          type="button"
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: 12 }}
+          transition={MAIN_MODAL_PANEL_TRANSITION}
+          onClick={(event) => {
+            event.stopPropagation();
+            onEditUrl();
+          }}
+          className="pointer-events-auto group/edittrailer inline-flex h-9 cursor-pointer items-center gap-2 rounded-full bg-white/10 px-4 py-0 text-[12px] font-bold tracking-widest text-white/60 transition-colors hover:bg-white/20 hover:text-white"
+          title="Edit Trailer URL"
+        >
+          <span className="block h-4 w-4 shrink-0">
+            <img
+              draggable={false}
+              src="/icons/edit-trailer-url.svg"
+              alt=""
+              width={16}
+              height={16}
+              className="pointer-events-none h-4 w-4 select-none opacity-40 transition-opacity duration-150 ease-out group-hover/edittrailer:opacity-100"
+              decoding="async"
+              aria-hidden
+            />
+          </span>
+          Edit Trailer URL
+        </motion.button>
+      </div>
+    </motion.div>
+  );
+}
 
 type SidebarYearTimelineConnectorState = 'normal' | 'short-before' | 'short-after' | 'hidden';
 

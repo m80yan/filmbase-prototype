@@ -1,0 +1,12 @@
+<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="CalendarDot-hover">
+<path id="Vector" d="M10.5 12C11.3284 12 12 11.3284 12 10.5C12 9.67157 11.3284 9 10.5 9C9.67157 9 9 9.67157 9 10.5C9 11.3284 9.67157 12 10.5 12Z" fill="white"/>
+<mask id="calendar-dot-hover-stroke" fill="white">
+<path d="M14.3636 2H1.63636C1.28491 2 1 2.26456 1 2.59091V14.4091C1 14.7354 1.28491 15 1.63636 15H14.3636C14.7151 15 15 14.7354 15 14.4091V2.59091C15 2.26456 14.7151 2 14.3636 2Z"/>
+</mask>
+<path id="Vector_2" d="M1.63636 2H14.3636C14.7151 2 15 2.26456 15 2.59091V14.4091C15 14.7354 14.7151 15 14.3636 15H1.63636C1.28491 15 1 14.7354 1 14.4091V2.59091C1 2.26456 1.28491 2 1.63636 2Z" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke="white" mask="url(#calendar-dot-hover-stroke)"/>
+<path id="Vector_3" d="M11 1V4" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" stroke="white"/>
+<path id="Vector_4" d="M5 1V4" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" stroke="white"/>
+<path id="Vector_5" d="M2.5 6H13.5" stroke-linecap="round" stroke-linejoin="round" stroke="white"/>
+</g>
+</svg>

@@ -44,6 +44,11 @@ export interface Movie {
    * 来自 `enrich-movie-from-imdb`（`movie` | `tv`）。当前 `filmbase_*` 表无对应列，不落库；刷新后可能缺失。
    */
   mediaType?: 'movie' | 'tv';
+  /**
+   * 显示层可选。有值时 Preview Genre 按 weight 降序显示百分比。
+   * 本轮不生成、不落库。
+   */
+  genreMix?: { genre: string; weight: number }[];
 }
 
 export type FilterType = 'genre' | 'year' | 'rating';

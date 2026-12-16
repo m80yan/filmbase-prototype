@@ -20,6 +20,10 @@ export type GenreSidebarItemProps = {
   onHandlePointerDown: (e: React.PointerEvent<HTMLSpanElement>) => void;
   isDragging: boolean;
   isInert: boolean;
+  /** Preview 收拢行：不筛选、不拖拽，仍可 hover（给 AI estimated）。 */
+  locked?: boolean;
+  /** 仅 hover 时出现的说明，例如 `AI estimated`。平时不渲染可见文字。 */
+  hoverNote?: string;
 };
 
 /**
@@ -34,6 +38,8 @@ export default function GenreSidebarItem({
   onHandlePointerDown,
   isDragging,
   isInert,
+  locked = false,
+  hoverNote,
 }: GenreSidebarItemProps) {
   const [handleHovered, setHandleHovered] = useState(false);
   const hasHoverIcon = GENRE_HOVER_ICON_SLUGS.has(iconSlug);
@@ -44,19 +50,32 @@ export default function GenreSidebarItem({
       className={`group/genreitem relative grid h-9 w-[203px] min-w-0 items-center rounded-md before:pointer-events-none before:absolute before:inset-y-0 before:left-[5px] before:w-[198px] before:rounded-md before:transition-opacity ${
         isDragging && !isInert ? 'opacity-50' : ''
       } ${
-        active
+        locked
+          ? 'before:opacity-0'
+          : active
           ? 'before:bg-[#EB9692]/20 before:opacity-100'
           : 'before:bg-white/5 before:opacity-0 hover:before:opacity-100'
       }`}
       style={{
-        gridTemplateColumns: `minmax(0, 1fr) ${GENRE_SIDEBAR_HANDLE_HIT_AREA_PX}px ${GENRE_SIDEBAR_SCROLLBAR_GUTTER}`,
+        gridTemplateColumns: locked
+          ? 'minmax(0, 1fr)'
+          : `minmax(0, 1fr) ${GENRE_SIDEBAR_HANDLE_HIT_AREA_PX}px ${GENRE_SIDEBAR_SCROLLBAR_GUTTER}`,
       }}
     >
       <button
         type="button"
-        onClick={onClick}
+        onClick={(event) => {
+          if (locked) {
+            event.preventDefault();
+            return;
+          }
+          onClick();
+        }}
+        aria-disabled={locked || undefined}
         className={`relative z-10 col-start-1 flex h-full min-w-0 items-center pl-3 pr-0 py-0 text-left text-[13px] transition-colors ${
-          isInert
+          locked
+            ? `${isInert ? 'font-medium text-white/15' : 'font-medium text-white/70'} cursor-default`
+            : isInert
             ? `${active ? 'font-bold' : 'font-medium'} text-white/15`
             : active
               ? 'font-bold text-white'
@@ -98,9 +117,15 @@ export default function GenreSidebarItem({
           ) : null}
         </span>
         <span className="min-w-0 flex-1 truncate">{label}</span>
+        {hoverNote ? (
+          <span className="ml-1 hidden shrink-0 whitespace-nowrap text-[9px] font-bold uppercase tracking-[0.02em] text-white/45 group-hover/genreitem:inline">
+            {hoverNote}
+          </span>
+        ) : null}
         {active && count !== undefined ? <span className="ml-1.5 mr-[-5px] shrink-0">{count}</span> : null}
       </button>
 
+      {locked ? null : (
       <span
         role="button"
         tabIndex={-1}
@@ -125,6 +150,7 @@ export default function GenreSidebarItem({
           aria-hidden
         />
       </span>
+      )}
     </div>
   );
 }
