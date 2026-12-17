@@ -6641,7 +6641,7 @@ export default function App() {
                             ? 'short-before'
                             : 'normal';
                     return (
-                    <li key={year} className="w-[203px] overflow-hidden">
+                    <li key={year} className="w-[203px]">
                       <SidebarYearTimelineFilterRow
                         label={year}
                         count={yearMovieCounts.get(year) ?? 0}
