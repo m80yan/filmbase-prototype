@@ -33,3 +33,20 @@ export function loadingWallPostersShuffleKey(movies: readonly Movie[]): string {
     .map((movie) => `${movie.id}:${movie.posterUrl?.trim() ?? ''}`)
     .join('|');
 }
+
+/**
+ * 本次 loading 的海报墙只取第一份非空片单。
+ * 已经冻结后，片库到达或签名地址写回都返回 null，调用方不得换图、不得重洗。
+ *
+ * @param alreadyFrozen 这次 loading 是否已经画出过海报墙
+ * @param movies 当前片单
+ */
+export function selectLoadingWallPosters(
+  alreadyFrozen: boolean,
+  movies: readonly Movie[],
+): LibraryLoadingWallPoster[] | null {
+  if (alreadyFrozen) return null;
+  const posters = buildLoadingWallPostersFromMovies(movies);
+  if (posters.length === 0) return null;
+  return posters;
+}

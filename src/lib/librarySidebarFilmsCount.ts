@@ -38,6 +38,22 @@ export function resolveSidebarAllFilmsCount(input: {
 }
 
 /**
+ * 本次 loading 的 All Films 只取第一次有数字的计数。
+ * 已经冻结后，片库到达带来的新总数返回 null，调用方保持原数字，直到 loading 结束。
+ *
+ * @param alreadyFrozen 这次 loading 是否已经记下计数
+ * @param next 按当前片单解析出的计数
+ */
+export function selectLoadingSidebarAllFilmsCount(
+  alreadyFrozen: boolean,
+  next: SidebarAllFilmsCountState,
+): SidebarAllFilmsCountState | null {
+  if (alreadyFrozen) return null;
+  if (next.display == null) return null;
+  return { display: next.display, authoritativeMax: next.display };
+}
+
+/**
  * 将展示值钳制在权威总数内（用于 count-up 动画）。
  *
  * @param value 当前展示

@@ -46,8 +46,8 @@ import { LibraryLoadingWall } from './components/LibraryLoadingWall';
 import type { LibraryLoadingWallPoster } from './lib/libraryLoadingWallPosters';
 import { useLoadingPosterGlowSettings } from './lib/loadingPosterGlowSettings';
 import {
-  buildLoadingWallPostersFromMovies,
   loadingWallPostersShuffleKey,
+  selectLoadingWallPosters,
 } from './lib/libraryLoadingWallPosters';
 import { SidebarSectionLabelShimmer } from './components/SidebarSectionLabelShimmer';
 import { FlipboardCounter } from './components/FlipboardCounter';
@@ -59,7 +59,11 @@ import {
   observeGridContentWidthPx,
   observeLibraryGridLayoutMetrics,
 } from './lib/libraryGridGeometry';
-import { resolveSidebarAllFilmsCount } from './lib/librarySidebarFilmsCount';
+import {
+  resolveSidebarAllFilmsCount,
+  selectLoadingSidebarAllFilmsCount,
+  type SidebarAllFilmsCountState,
+} from './lib/librarySidebarFilmsCount';
 import {
   SIDEBAR_FILTER_LOADING_OPACITY,
   SIDEBAR_FILTER_REVEAL_OPACITY_FROM,
@@ -2230,11 +2234,10 @@ export default function App() {
   /** 与 Grid probe 同源的内容区宽度（px）；loading 期间随 ResizeObserver 更新。 */
   const [libraryGridContentWidthPx, setLibraryGridContentWidthPx] = useState(0);
   const [libraryGridTrackMarginLeftPx, setLibraryGridTrackMarginLeftPx] = useState(0);
-  const libraryLoadStartedAtRef = useRef(
-    typeof performance !== 'undefined' ? performance.now() : 0,
-  );
   const [loadingWallPosters, setLoadingWallPosters] = useState<LibraryLoadingWallPoster[]>([]);
   const loadingWallShuffleKeyRef = useRef<string | null>(null);
+  /** 本次 loading 冻住的 All Films 计数；片库到达前的 seed / 缓存数。 */
+  const loadingSidebarAllFilmsCountRef = useRef<SidebarAllFilmsCountState | null>(null);
   const holdStartupReveal = false;
   const holdStartupRevealRef = useRef(false);
   /** 固定 3s 后进片库；不再因 debug 标志暂停（避免长期卡在 loading 墙）。 */
@@ -5190,6 +5193,24 @@ export default function App() {
     [isAllFilmsDefaultView, movies, filteredMovies.length],
   );
 
+  /**
+   * loading 期间 All Films 只显示第一次有数字的计数。
+   * 片库在 3 秒内到达也不改这个数；hydration 后改走权威总数。
+   */
+  if (isMoviesHydrated) {
+    loadingSidebarAllFilmsCountRef.current = null;
+  } else {
+    const frozenSidebarAllFilmsCount = selectLoadingSidebarAllFilmsCount(
+      loadingSidebarAllFilmsCountRef.current != null,
+      sidebarAllFilmsCount,
+    );
+    if (frozenSidebarAllFilmsCount) {
+      loadingSidebarAllFilmsCountRef.current = frozenSidebarAllFilmsCount;
+    }
+  }
+  const sidebarAllFilmsLoadingCount =
+    loadingSidebarAllFilmsCountRef.current ?? sidebarAllFilmsCount;
+
   /** 侧栏 All Films 计数：默认态为全库，带筛选刷新时为筛选结果数。 */
   const sidebarAllFilmsSettledCount = isAllFilmsDefaultView
     ? (sidebarAllFilmsCount.display ?? 0)
@@ -5252,17 +5273,20 @@ export default function App() {
     syncPosterSizeLevelsFromGridWidth,
   ]);
 
+  /**
+   * 加载开始后海报墙只建一次。
+   * 3 秒内片库写进 `movies`，或签名地址替换 `posterUrl`，都不再换图、不再重洗。
+   */
   useEffect(() => {
     if (isMoviesHydrated) {
       loadingWallShuffleKeyRef.current = null;
       setLoadingWallPosters([]);
       return;
     }
-    const shuffleKey = loadingWallPostersShuffleKey(movies);
-    if (shuffleKey.length === 0) return;
-    if (shuffleKey === loadingWallShuffleKeyRef.current) return;
-    loadingWallShuffleKeyRef.current = shuffleKey;
-    setLoadingWallPosters(buildLoadingWallPostersFromMovies(movies));
+    const posters = selectLoadingWallPosters(loadingWallShuffleKeyRef.current != null, movies);
+    if (!posters) return;
+    loadingWallShuffleKeyRef.current = loadingWallPostersShuffleKey(movies);
+    setLoadingWallPosters(posters);
   }, [isMoviesHydrated, movies]);
 
   const posterPreviewLayout = useMemo(() => {
@@ -6796,13 +6820,13 @@ export default function App() {
               {shouldShowSidebarAllFilmsCount ? (
                 <span className="col-start-2 flex h-full items-center justify-center text-center leading-none">
                   {!isMoviesHydrated ? (
-                    <FlipboardCounter
-                      value={sidebarAllFilmsCount.display}
-                      authoritativeMax={sidebarAllFilmsCount.authoritativeMax}
-                      animate={sidebarAllFilmsCount.display != null}
-                      loadBudgetMs={LIBRARY_STARTUP_BLOCK_BUDGET_MS}
-                      loadStartedAtMs={libraryLoadStartedAtRef.current}
-                    />
+                    sidebarAllFilmsLoadingCount.display == null ? (
+                      <FlipboardCounter value={null} />
+                    ) : (
+                      <span className="tabular-nums leading-none" data-testid="flipboard-counter">
+                        {sidebarAllFilmsLoadingCount.display}
+                      </span>
+                    )
                   ) : (
                     sidebarAllFilmsSettledCount
                   )}
