@@ -20,29 +20,38 @@ describe('previewGenreRows', () => {
     expect(rows.every((row) => previewGenreRowLabel(row) === row.name)).toBe(true);
   });
 
-  it('sorts genre_mix by weight and renders integer percents', () => {
+  it('sorts a high-confidence mix by weight and renders integer percents', () => {
     const rows = previewGenreRows({
-      genres: ['Drama'],
-      genreMix: [
-        { genre: 'Drama', weight: 45 },
-        { genre: 'Thriller', weight: 55 },
-      ],
+      genres: ['Romance', 'Drama', 'War'],
+      genreMix: {
+        confidence: 'high',
+        weights: [
+          { genre: 'Drama', weight: 35 },
+          { genre: 'War', weight: 25 },
+          { genre: 'Romance', weight: 40 },
+        ],
+      },
       mockEnabled: false,
     });
-    expect(rows.map(previewGenreRowLabel)).toEqual(['Thriller 55%', 'Drama 45%']);
+    expect(rows.map(previewGenreRowLabel)).toEqual(['Romance 40%', 'Drama 35%', 'War 25%']);
     expect(rows.every((row) => row.estimated)).toBe(true);
   });
 
-  it('treats an all-fraction mix as percents', () => {
+  it('shows names only when confidence is low', () => {
     const rows = previewGenreRows({
-      genres: [],
-      genreMix: [
-        { genre: 'Drama', weight: 0.45 },
-        { genre: 'Thriller', weight: 0.55 },
-      ],
+      genres: ['Action', 'Drama', 'Adventure'],
+      genreMix: {
+        confidence: 'low',
+        weights: [
+          { genre: 'Drama', weight: 40 },
+          { genre: 'Action', weight: 40 },
+          { genre: 'Adventure', weight: 20 },
+        ],
+      },
       mockEnabled: false,
     });
-    expect(rows.map((row) => row.percent)).toEqual([55, 45]);
+    expect(rows.map(previewGenreRowLabel)).toEqual(['Action', 'Drama', 'Adventure']);
+    expect(rows.every((row) => row.percent == null && !row.estimated)).toBe(true);
   });
 
   it('builds a descending mock only when enabled and no mix exists', () => {
@@ -76,7 +85,7 @@ describe('previewGenreRows', () => {
     expect(
       previewGenreRows({
         genres: ['Drama'],
-        genreMix: [{ genre: 'Drama', weight: 100 }],
+        genreMix: { confidence: 'high', weights: [{ genre: 'Drama', weight: 100 }] },
         mockEnabled: false,
       }).map(previewGenreRowLabel),
     ).toEqual(['Drama']);
@@ -85,10 +94,13 @@ describe('previewGenreRows', () => {
   it('does not replace a real mix when mock is on', () => {
     const rows = previewGenreRows({
       genres: ['Drama', 'Crime'],
-      genreMix: [
-        { genre: 'Thriller', weight: 55 },
-        { genre: 'Drama', weight: 45 },
-      ],
+      genreMix: {
+        confidence: 'high',
+        weights: [
+          { genre: 'Thriller', weight: 55 },
+          { genre: 'Drama', weight: 45 },
+        ],
+      },
       mockEnabled: true,
     });
     expect(rows.map(previewGenreRowLabel)).toEqual(['Thriller 55%', 'Drama 45%']);

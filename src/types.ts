@@ -1,3 +1,5 @@
+import type { GenreMixView } from './lib/genreMixView';
+
 /** 与 `filmbase_*` 表 `cast_details` JSON 及 Edge enrich 返回结构一致。 */
 export type MovieCastDetail = { name: string; character: string };
 
@@ -50,10 +52,9 @@ export interface Movie {
    */
   mediaType?: 'movie' | 'tv';
   /**
-   * 显示层可选。有值时 Preview Genre 按 weight 降序显示百分比。
-   * 本轮不生成、不落库。
+   * 公共片库 `genre_mix` 收成的权重和置信度。没有、为空或形状不对时缺省。
    */
-  genreMix?: { genre: string; weight: number }[];
+  genreMix?: GenreMixView;
 }
 
 export type FilterType = 'genre' | 'year' | 'rating';

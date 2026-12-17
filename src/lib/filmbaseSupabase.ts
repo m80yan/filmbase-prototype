@@ -1,5 +1,6 @@
 import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
 import type { Movie, MovieCastDetail } from '../types';
+import { parseGenreMix } from './genreMixView';
 
 const SAVED_MOVIES_TABLE = 'filmbase_saved_movies';
 /** 共享公共片单：所有用户读写的唯一可见库表（无 `owner_id`，主键 `movie_id`）。 */
@@ -48,8 +49,10 @@ type SavedMovieRow = {
   cast_details?: MovieCastDetail[] | null;
 };
 
-/** 与 `SavedMovieRow` 相同字段，但不包含 `owner_id`（公共表行） */
-type LibraryMovieRow = Omit<SavedMovieRow, 'owner_id'>;
+/** 与 `SavedMovieRow` 相同字段，但不包含 `owner_id`。`genre_mix` 只存在于公共表。 */
+type LibraryMovieRow = Omit<SavedMovieRow, 'owner_id'> & {
+  genre_mix?: unknown;
+};
 
 const signedUrlCache = new Map<
   string,
@@ -223,6 +226,7 @@ function rowToMovieBase(row: LibraryMovieRow): Movie {
     productionCompanies: parseStringArrayField(row.production_companies),
     boxOffice: row.box_office ?? '',
     castDetails,
+    genreMix: parseGenreMix(row.genre_mix) ?? undefined,
   };
 }
 
@@ -267,6 +271,14 @@ const LIBRARY_MOVIE_SELECT_COLUMNS = [
   ...LIBRARY_LIST_COLUMN_NAMES,
   ...LIBRARY_DETAIL_COLUMN_NAMES,
 ].join(',');
+
+/**
+ * `genre_mix` 只加在公共片库的 select 上。
+ * `filmbase_saved_movies` 没有这一列，共用的 saved select 不能带上它。
+ */
+const PUBLIC_GENRE_MIX_COLUMN = 'genre_mix';
+const PUBLIC_LIBRARY_LIST_SELECT_COLUMNS = `${LIBRARY_LIST_SELECT_COLUMNS},${PUBLIC_GENRE_MIX_COLUMN}`;
+const PUBLIC_LIBRARY_MOVIE_SELECT_COLUMNS = `${LIBRARY_MOVIE_SELECT_COLUMNS},${PUBLIC_GENRE_MIX_COLUMN}`;
 
 /**
  * 将库表行（无 `owner_id` 要求）映射为 `Movie[]`，并处理 `poster_storage_path` → signed URL。
@@ -344,7 +356,7 @@ export async function loadPublicMovies(
 ): Promise<Movie[]> {
   const { data, error } = await supabase
     .from(PUBLIC_MOVIES_TABLE)
-    .select(LIBRARY_LIST_SELECT_COLUMNS);
+    .select(PUBLIC_LIBRARY_LIST_SELECT_COLUMNS);
 
   if (error) throw error;
 
@@ -933,7 +945,7 @@ export async function loadPublicMovieById(
 ): Promise<Movie | null> {
   const { data, error } = await supabase
     .from(PUBLIC_MOVIES_TABLE)
-    .select(LIBRARY_MOVIE_SELECT_COLUMNS)
+    .select(PUBLIC_LIBRARY_MOVIE_SELECT_COLUMNS)
     .eq('movie_id', movieId)
     .maybeSingle();
   if (error) throw error;

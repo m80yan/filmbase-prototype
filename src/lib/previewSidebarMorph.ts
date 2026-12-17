@@ -1,21 +1,15 @@
 /**
  * Preview 侧栏 Genre 收拢的显示层。
- * `genre_mix` 只读；mock 不写回影片、默认关闭。
+ * 真实 `genre_mix` 是 `{ weights, confidence }`；mock 不写回影片、默认关闭。
  */
 
-export type GenreMixEntry = {
-  genre: string;
-  /**
-   * 权重。一组里全部落在 0–1 时按比例（0.55 → 55%），否则按百分数（55 → 55%）。
-   */
-  weight: number;
-};
+import { genreDisplayRows, type GenreMixView } from './genreMixView';
 
 export type PreviewGenreRow = {
   name: string;
-  /** `null` 表示没有 mix，禁止显示百分号。 */
+  /** `null` 表示这一行不显示百分号。 */
   percent: number | null;
-  /** 来自 `genre_mix` 或本地 mock 时，hover 才显示 “AI estimated”。 */
+  /** 来自高置信 `genre_mix` 或本地 mock 时，hover 才显示 “AI estimated”。 */
   estimated: boolean;
 };
 
@@ -46,42 +40,19 @@ export function isGenreMixMockEnabled(location: MockLocation, storage: MockStora
 }
 
 /**
- * 把权重收成整数百分比。
+ * Preview 要画的 Genre 行。
+ * 有真实 mix 时交给 `genreDisplayRows`：高置信且至少两个类型才显示百分比，低置信和单类型只留名称。
+ * mock 只在没有 mix、开关打开、且至少两个类型时补一组 5% 步进的百分比。
  *
- * @param weight 单条权重
- * @param fractional 整组是否按 0–1 比例解释
- */
-export function genreMixPercent(weight: number, fractional: boolean): number {
-  if (!Number.isFinite(weight)) return 0;
-  const pct = fractional ? weight * 100 : weight;
-  return Math.max(0, Math.round(pct));
-}
-
-/**
- * Preview 要画的 Genre 行。有两条及以上 `genre_mix` 时按权重降序并带百分比；
- * 只有一条权重时只显示名称。没有 mix 时也只显示名称。
- * mock 仅在没有 mix、开关打开、且至少两个类型时补一组 5% 步进的百分比。
- *
- * @param input 已规范化的类型名，以及可选 mix
+ * @param input 已规范化的类型名，以及可选的已解析 mix
  */
 export function previewGenreRows(input: {
   genres: string[];
-  genreMix?: GenreMixEntry[] | null;
+  genreMix?: GenreMixView | null;
   mockEnabled: boolean;
 }): PreviewGenreRow[] {
-  const mix = sanitizeMix(input.genreMix);
-  if (mix.length === 1) {
-    return [{ name: mix[0]?.genre ?? '', percent: null, estimated: false }];
-  }
-  if (mix.length > 1) {
-    const fractional = mix.every((entry) => entry.weight >= 0 && entry.weight <= 1);
-    return [...mix]
-      .sort((a, b) => b.weight - a.weight)
-      .map((entry) => ({
-        name: entry.genre,
-        percent: genreMixPercent(entry.weight, fractional),
-        estimated: true,
-      }));
+  if (input.genreMix && input.genreMix.weights.length > 0) {
+    return genreDisplayRows(input.genres, input.genreMix);
   }
 
   const names = uniqueNames(input.genres);
@@ -105,18 +76,6 @@ export function previewGenreRows(input: {
 export function previewGenreRowLabel(row: PreviewGenreRow): string {
   if (row.percent == null) return row.name;
   return `${row.name} ${row.percent}%`;
-}
-
-/**
- * 丢掉空名称和非数字权重。
- *
- * @param genreMix 影片上的可选字段
- */
-function sanitizeMix(genreMix: GenreMixEntry[] | null | undefined): GenreMixEntry[] {
-  if (!genreMix || genreMix.length === 0) return [];
-  return genreMix.filter(
-    (entry) => entry.genre.trim().length > 0 && Number.isFinite(entry.weight),
-  );
 }
 
 /**
