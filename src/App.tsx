@@ -2040,10 +2040,8 @@ export default function App() {
   /** 海报预览 Fit↔最大刻度 滑块：按下/拖动中为 true（禁用时不用 pressed 图）。 */
   const [isPreviewZoomSliderPressed, setIsPreviewZoomSliderPressed] = useState(false);
   const [isMoviesHydrated, setIsMoviesHydrated] = useState(false);
-  /** 加载态退出后，如果画面不是实时片单，就保留这句说明。 */
   const [posterSignEpoch, setPosterSignEpoch] = useState(0);
   const [posterSignFailedIds, setPosterSignFailedIds] = useState<ReadonlySet<string>>(() => new Set());
-  const [libraryStartupNotice, setLibraryStartupNotice] = useState<string | null>(null);
   const libraryLoadingAudioRef = useRef<HTMLAudioElement | null>(null);
   const startLibraryLoadingSound = useCallback(() => {
     const audio = libraryLoadingAudioRef.current ?? new Audio(LIBRARY_LOADING_SOUND_SRC);
@@ -2781,10 +2779,8 @@ export default function App() {
         const sorted = sortMoviesForInitialDisplay(frame.movies);
         setMovies(sorted);
         writeCachedPublicLibrary(sorted);
-        setLibraryStartupNotice(null);
       } else {
         if (frame.movies) setMovies(frame.movies);
-        setLibraryStartupNotice(frame.notice);
         if (gate.pendingFailed) setLibraryActionError('Could not connect to shared library.');
       }
       // #region agent log
@@ -2875,11 +2871,7 @@ export default function App() {
         const sorted = sortMoviesForInitialDisplay(publicMovies);
         writeCachedPublicLibrary(sorted);
         setMovies(sorted);
-        if (gate.revealed) {
-          setLibraryStartupNotice(null);
-        }
       } else if (gate.revealed) {
-        setLibraryStartupNotice('Shared library is empty. Showing local films.');
         setLibraryActionError('Could not load shared library; showing local fallback.');
       }
       console.info(
@@ -2926,7 +2918,6 @@ export default function App() {
           seedMovies: seedLibraryMovies(),
         });
         if (frame.movies) setMovies(frame.movies);
-        setLibraryStartupNotice(frame.notice);
         setLibraryActionError('Could not connect to shared library.');
       }
       console.info(
@@ -6154,17 +6145,6 @@ export default function App() {
 
         {/* 共享公共片单写操作错误：固定在顶部居中、自动消失，不影响列表/详情布局 */}
         <AnimatePresence>
-          {libraryStartupNotice && !libraryActionError ? (
-            <div
-              className="pointer-events-none absolute left-1/2 top-3 z-[300] -translate-x-1/2"
-              role="status"
-              aria-live="polite"
-            >
-              <div className="pointer-events-auto rounded-md border border-white/15 bg-black/80 px-3 py-1.5 text-[12px] font-medium text-white/80 shadow-[0_8px_24px_rgba(0,0,0,0.45)]">
-                {libraryStartupNotice}
-              </div>
-            </div>
-          ) : null}
           {libraryActionError ? (
             <motion.div
               key="library-action-error-toast"
