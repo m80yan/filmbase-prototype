@@ -2011,7 +2011,6 @@ export default function App() {
   /** 加载态退出后，如果画面不是实时片单，就保留这句说明。 */
   const [posterSignEpoch, setPosterSignEpoch] = useState(0);
   const [posterSignFailedIds, setPosterSignFailedIds] = useState<ReadonlySet<string>>(() => new Set());
-  const [libraryStartupNotice, setLibraryStartupNotice] = useState<string | null>(null);
   const libraryLoadingAudioRef = useRef<HTMLAudioElement | null>(null);
   const startLibraryLoadingSound = useCallback(() => {
     const audio = libraryLoadingAudioRef.current ?? new Audio(LIBRARY_LOADING_SOUND_SRC);
@@ -2747,10 +2746,8 @@ export default function App() {
         const sorted = sortMoviesForInitialDisplay(frame.movies);
         setMovies(sorted);
         writeCachedPublicLibrary(sorted);
-        setLibraryStartupNotice(null);
       } else {
         if (frame.movies) setMovies(frame.movies);
-        setLibraryStartupNotice(frame.notice);
         if (pendingFailed) setLibraryActionError('Could not connect to shared library.');
       }
       const hydrateElapsedMs = performance.now() - libraryLoadStartedAt;
@@ -2835,11 +2832,7 @@ export default function App() {
         const sorted = sortMoviesForInitialDisplay(publicMovies);
         writeCachedPublicLibrary(sorted);
         setMovies(sorted);
-        if (revealed) {
-          setLibraryStartupNotice(null);
-        }
       } else if (revealed) {
-        setLibraryStartupNotice('Shared library is empty. Showing local films.');
         setLibraryActionError('Could not load shared library; showing local fallback.');
       }
       console.info(
@@ -2883,7 +2876,6 @@ export default function App() {
           seedMovies: seedLibraryMovies(),
         });
         if (frame.movies) setMovies(frame.movies);
-        setLibraryStartupNotice(frame.notice);
         setLibraryActionError('Could not connect to shared library.');
       }
       console.info(
@@ -6007,17 +5999,6 @@ export default function App() {
 
         {/* 共享公共片单写操作错误：固定在顶部居中、自动消失，不影响列表/详情布局 */}
         <AnimatePresence>
-          {libraryStartupNotice && !libraryActionError ? (
-            <div
-              className="pointer-events-none absolute left-1/2 top-3 z-[300] -translate-x-1/2"
-              role="status"
-              aria-live="polite"
-            >
-              <div className="pointer-events-auto rounded-md border border-white/15 bg-black/80 px-3 py-1.5 text-[12px] font-medium text-white/80 shadow-[0_8px_24px_rgba(0,0,0,0.45)]">
-                {libraryStartupNotice}
-              </div>
-            </div>
-          ) : null}
           {libraryActionError ? (
             <motion.div
               key="library-action-error-toast"
@@ -9723,6 +9704,8 @@ function MovieCard({
    * 指针进入网格卡片且 cast 溢出时递增；与 `movie.id` 拼成跑马灯 `key`，每次 hover 从 `translateX(0)` 重播。
    */
   const [castMarqueeRunKey, setCastMarqueeRunKey] = useState(0);
+  /** 网格海报 hover 时片名跑马灯重播（与 cast 同 `key` 模式）。 */
+  const [titleMarqueeRunKey, setTitleMarqueeRunKey] = useState(0);
   const [titleMarqueeDurationSec, setTitleMarqueeDurationSec] = useState(CAST_MARQUEE_REF_DURATION_SEC);
   const [directorMarqueeDurationSec, setDirectorMarqueeDurationSec] = useState(CAST_MARQUEE_REF_DURATION_SEC);
   const [yearRuntimeMarqueeDurationSec, setYearRuntimeMarqueeDurationSec] = useState(
@@ -9734,6 +9717,23 @@ function MovieCard({
   const [isListStarringMarqueeHover, setIsListStarringMarqueeHover] = useState(false);
   /** 网格海报壳（aspect 框），供 hero 起点 `getBoundingClientRect`。 */
   const gridPosterShellRef = useRef<HTMLDivElement>(null);
+  /** 海报或评分区 hover：展示 IMDb/RT + 星级（移向星级时不立刻收起）。 */
+  const [gridRatingsExpanded, setGridRatingsExpanded] = useState(false);
+  const gridRatingsHoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const openGridRatingsMeta = useCallback(() => {
+    if (gridRatingsHoverTimerRef.current) {
+      clearTimeout(gridRatingsHoverTimerRef.current);
+      gridRatingsHoverTimerRef.current = null;
+    }
+    setGridRatingsExpanded(true);
+  }, []);
+  const scheduleCloseGridRatingsMeta = useCallback(() => {
+    if (gridRatingsHoverTimerRef.current) clearTimeout(gridRatingsHoverTimerRef.current);
+    gridRatingsHoverTimerRef.current = setTimeout(() => {
+      setGridRatingsExpanded(false);
+      gridRatingsHoverTimerRef.current = null;
+    }, 120);
+  }, []);
   /** 列表行海报壳（100×150），供 hero 起点。 */
   const listPosterShellRef = useRef<HTMLDivElement>(null);
   /** 海报位图是否已 `onLoad`（与 `isMetadataPending` 共同决定 loading 叠层）。 */
@@ -9861,6 +9861,11 @@ function MovieCard({
       resizeObserver?.disconnect();
       observedOverflowTargets.clear();
       setHoverRating(null);
+      if (gridRatingsHoverTimerRef.current) {
+        clearTimeout(gridRatingsHoverTimerRef.current);
+        gridRatingsHoverTimerRef.current = null;
+      }
+      setGridRatingsExpanded(false);
     };
   }, [
     movie.title,
@@ -10282,16 +10287,16 @@ function MovieCard({
               Play Trailer
             </button>
           </div>
-          {/** 片名 `text-base`/`leading-6`；`pt` 小于他列，首行略上移，year·runtime 仍与 starring 第 2 行对齐 */}
+          {/** 片名与网格 Title 同 `text-sm`/`leading-relaxed`/`tracking-tight`；`pt` 小于他列，year·runtime 仍与 starring 第 2 行对齐 */}
           <div
             className="relative flex min-h-0 flex-1 flex-col items-start justify-start text-left"
             style={{ paddingTop: LIST_TITLE_COLUMN_PT_PX }}
           >
             {/** 溢出时与网格 poster 同 `marquee` 线速，非 hover 亦滚动 */}
-            <div className="relative h-6 min-w-0 w-full shrink-0 overflow-hidden">
+            <div className="relative min-h-5 min-w-0 w-full shrink-0 overflow-hidden">
               <h3
                 ref={titleRef}
-                className={`w-full truncate text-base font-semibold leading-6 tracking-wide text-white/90 transition-colors group-hover:text-white ${
+                className={`w-full truncate text-sm font-semibold leading-relaxed tracking-tight text-white/90 transition-colors group-hover:text-white ${
                   isTitleOverflowing ? 'opacity-0' : ''
                 }`}
               >
@@ -10301,7 +10306,7 @@ function MovieCard({
                 <div className="pointer-events-none absolute inset-0 overflow-hidden">
                   <div
                     ref={titleMarqueeStripRef}
-                    className="flex w-max whitespace-nowrap text-base font-semibold leading-6 tracking-wide text-white/90 transform-gpu will-change-transform [backface-visibility:hidden] transition-colors group-hover:text-white"
+                    className="flex w-max whitespace-nowrap text-sm font-semibold leading-relaxed tracking-tight text-white/90 transform-gpu will-change-transform [backface-visibility:hidden] transition-colors group-hover:text-white"
                     style={{
                       animation: `marquee ${titleMarqueeDurationSec}s linear infinite`,
                     }}
@@ -10445,6 +10450,8 @@ function MovieCard({
     );
   }
 
+  const showGridTitleMarquee = gridRatingsExpanded && isTitleOverflowing;
+
   return (
     <motion.div
       ref={setLibraryItemRootRef}
@@ -10461,13 +10468,18 @@ function MovieCard({
       <div
         ref={gridPosterShellRef}
         data-testid="grid-poster-shell"
-        className={`relative aspect-[2/3] overflow-hidden mb-3 shadow-2xl transition-all duration-150 ease-out origin-bottom border-none ${
+        className={`peer/poster relative aspect-[2/3] overflow-hidden mb-3 shadow-2xl transition-all duration-150 ease-out origin-bottom border-none ${
           showPosterSlotLoading ? 'bg-[#1F1F1F]' : ''
         } ${
           isEditing
             ? 'group/posteredit rounded-[16px] group-hover/posteredit:rounded-none group-hover:rounded-none'
             : 'rounded-none group-hover:rounded-none'
         } ${!isEditing ? 'group-hover:scale-115' : ''}`}
+        onMouseEnter={() => {
+          openGridRatingsMeta();
+          if (isTitleOverflowing) setTitleMarqueeRunKey((k) => k + 1);
+        }}
+        onMouseLeave={scheduleCloseGridRatingsMeta}
       >
         {isEditing && (
           <button
@@ -10681,82 +10693,95 @@ function MovieCard({
       </div>
 
       <div className="min-w-0 w-full space-y-2">
-        <div className="relative h-6 min-w-0 w-full overflow-hidden">
-          <div 
-            ref={titleRef} 
-            className={`block min-w-0 w-full truncate text-base font-semibold leading-6 tracking-wide transition-colors group-hover:text-white ${isTitleOverflowing ? 'group-hover:opacity-0' : ''}`}
+        <div className="relative min-h-5 min-w-0 w-full overflow-hidden">
+          <div
+            ref={titleRef}
+            className={`block min-w-0 w-full truncate text-sm font-semibold leading-relaxed tracking-tight transition-colors ${
+              gridRatingsExpanded ? 'text-white' : ''
+            } ${showGridTitleMarquee ? 'opacity-0' : 'opacity-100'}`}
           >
             {movie.title}
           </div>
-          
-          {isTitleOverflowing && (
-            <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-300">
+
+          {isTitleOverflowing ? (
+            <div
+              className={`pointer-events-none absolute inset-0 transition-opacity duration-300 ${
+                showGridTitleMarquee ? 'opacity-100' : 'opacity-0'
+              }`}
+            >
               <div
+                key={`${movie.id}-title-marquee-${titleMarqueeRunKey}`}
                 ref={titleMarqueeStripRef}
-                className="flex w-max whitespace-nowrap text-base font-semibold leading-6 tracking-wide text-white transform-gpu will-change-transform [backface-visibility:hidden]"
+                className="flex w-max whitespace-nowrap text-sm font-semibold leading-relaxed tracking-tight text-white transform-gpu will-change-transform [backface-visibility:hidden]"
                 style={{
-                  animation: `marquee ${titleMarqueeDurationSec}s linear infinite`,
+                  animation: showGridTitleMarquee
+                    ? `marquee ${titleMarqueeDurationSec}s linear infinite`
+                    : 'none',
                 }}
               >
                 <span className="pr-8">{movie.title}</span>
                 <span className="pr-8">{movie.title}</span>
               </div>
             </div>
-          )}
+          ) : null}
         </div>
-        
-        <div className="flex flex-col gap-2 text-sm text-white/60 group-hover:text-white transition-colors tracking-wider">
-          <div className="flex items-center justify-between h-5 font-bold">
-            <div className="flex items-center gap-1" aria-label={`IMDb ${formatImdbRating(movie.imdbRating)}`}>
-              {/** 与列表行 hover 一致：18px 高、60×32 等比宽；`gap-1` 与行 `h-5` 不变 */}
-              <div className="relative h-[18px] w-[calc(18px*60/32)] shrink-0">
-                <img draggable={false}
-                  src={RATINGS_ICON.imdbMuted}
-                  alt=""
-                  width={60}
-                  height={32}
-                  className="pointer-events-none absolute left-1/2 top-1/2 h-[18px] w-auto max-w-none -translate-x-1/2 -translate-y-1/2 object-contain opacity-100 transition-opacity duration-200 group-hover:opacity-0"
-                  decoding="async"
-                />
-                <img draggable={false}
+
+        <div
+          className="flex flex-col gap-2 text-sm tracking-wider"
+          onMouseEnter={openGridRatingsMeta}
+          onMouseLeave={scheduleCloseGridRatingsMeta}
+        >
+          <div className="relative h-5 shrink-0 font-bold">
+            <span
+              className={`flex h-5 items-center text-sm font-semibold leading-relaxed tracking-tight text-[#696969] transition-opacity duration-200 ${
+                gridRatingsExpanded ? 'invisible opacity-0' : 'opacity-100'
+              }`}
+            >
+              {movie.year > 0 ? String(movie.year) : '\u00a0'}
+            </span>
+            <div
+              className={`absolute inset-0 flex items-center justify-between text-white transition-opacity duration-200 ${
+                gridRatingsExpanded
+                  ? 'visible opacity-100'
+                  : 'pointer-events-none invisible opacity-0'
+              }`}
+            >
+              <div className="flex items-center gap-1" aria-label={`IMDb ${formatImdbRating(movie.imdbRating)}`}>
+                <img
+                  draggable={false}
                   src={RATINGS_ICON.imdbColor}
                   alt=""
                   width={60}
                   height={32}
-                  className="pointer-events-none absolute left-1/2 top-1/2 h-[18px] w-auto max-w-none -translate-x-1/2 -translate-y-1/2 object-contain opacity-0 transition-opacity duration-200 group-hover:opacity-100"
+                  className="pointer-events-none h-[18px] w-auto max-w-none shrink-0 object-contain"
                   decoding="async"
                 />
+                <span className="text-[13px] leading-5 font-bold tabular-nums text-white">
+                  {formatImdbRating(movie.imdbRating)}
+                </span>
               </div>
-              <span className="text-[13px] leading-5 font-bold tabular-nums text-white/40 group-hover:font-bold group-hover:text-white">
-                {formatImdbRating(movie.imdbRating)}
-              </span>
-            </div>
-            <div className="flex items-center gap-1" aria-label={`Rotten Tomatoes ${formatRottenTomatoesPercent(movie.rottenTomatoes)}`}>
-              <div className="relative h-[18px] w-[18px] shrink-0">
-                <img draggable={false}
-                  src={RATINGS_ICON.rtMuted}
-                  alt=""
-                  width={32}
-                  height={32}
-                  className="pointer-events-none absolute inset-0 m-auto h-[18px] w-[18px] object-contain opacity-100 transition-opacity duration-200 group-hover:opacity-0"
-                  decoding="async"
-                />
-                <img draggable={false}
+              <div className="flex items-center gap-1" aria-label={`Rotten Tomatoes ${formatRottenTomatoesPercent(movie.rottenTomatoes)}`}>
+                <img
+                  draggable={false}
                   src={rottenTomatoesColorIconPath(movie.rottenTomatoes)}
                   alt=""
                   width={32}
                   height={32}
-                  className="pointer-events-none absolute inset-0 m-auto h-[18px] w-[18px] object-contain opacity-0 transition-opacity duration-200 group-hover:opacity-100"
+                  className="pointer-events-none h-[18px] w-[18px] shrink-0 object-contain"
                   decoding="async"
                 />
+                <span className="text-[13px] leading-5 font-bold tabular-nums text-white">
+                  {formatRottenTomatoesPercent(movie.rottenTomatoes)}
+                </span>
               </div>
-              <span className="text-[13px] leading-5 font-bold tabular-nums text-white/40 group-hover:font-bold group-hover:text-white">
-                {formatRottenTomatoesPercent(movie.rottenTomatoes)}
-              </span>
             </div>
           </div>
-          
-          <div className="flex items-baseline font-medium">
+
+          <div
+            className={`flex items-baseline font-medium transition-opacity duration-200 ${
+              gridRatingsExpanded ? 'visible opacity-100' : 'pointer-events-none invisible opacity-0'
+            }`}
+          >
             {StarRating({ align: 'start' })}
           </div>
         </div>
