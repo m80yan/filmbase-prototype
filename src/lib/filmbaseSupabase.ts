@@ -302,17 +302,21 @@ async function hydrateMoviesFromLibraryRows(
 
   return rows.map((row, index) => {
     const movie = rowToMovieBase(row);
+    const external = row.poster_url?.trim() ?? '';
+    const durableExternal =
+      external.startsWith('http') &&
+      !external.includes('/storage/v1/object/sign/') &&
+      !external.includes('picsum.photos')
+        ? external
+        : '';
+    if (durableExternal) movie.posterExternalUrl = durableExternal;
     if (row.poster_storage_path) {
       const signedUrl = signedUrlByPath.get(row.poster_storage_path);
       if (signedUrl) {
         movie.posterUrl = posterUrlForUIFromSignedUrl(signedUrl);
       } else if (!signPosters) {
-        const external = row.poster_url?.trim() ?? '';
-        const durable =
-          external.startsWith('http') &&
-          !external.includes('/storage/v1/object/sign/') &&
-          !external.includes('picsum.photos');
-        movie.posterUrl = durable ? external : '';
+        // 先留外链在 posterUrl，展示层在签名完成前不画它。签名失败再回退。
+        movie.posterUrl = durableExternal;
       }
     } else if (row.poster_url?.trim()) {
       movie.posterUrl = row.poster_url.trim();

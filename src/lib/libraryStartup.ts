@@ -125,10 +125,16 @@ export function isDurablePosterUrl(url: string | undefined): boolean {
  */
 export function moviesForStartupCache(movies: Movie[]): Movie[] {
   return movies.map((movie) => {
+    const durablePoster = isDurablePosterUrl(movie.posterUrl)
+      ? movie.posterUrl
+      : isDurablePosterUrl(movie.posterExternalUrl)
+        ? (movie.posterExternalUrl ?? '')
+        : '';
     const next: Movie = {
       ...movie,
-      posterUrl: isDurablePosterUrl(movie.posterUrl) ? movie.posterUrl : '',
+      posterUrl: durablePoster,
     };
+    delete next.posterExternalUrl;
     for (const key of DETAIL_CACHE_KEYS) {
       delete next[key];
     }

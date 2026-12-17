@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 /** 拖拽手柄 32px 命中区；图标仍通过内部对齐与 GENRE 标题 chevron 保持同列。 */
 const GENRE_SIDEBAR_HANDLE_HIT_AREA_PX = 32;
@@ -22,7 +23,7 @@ export type GenreSidebarItemProps = {
   isInert: boolean;
   /** Preview 收拢行：不筛选、不拖拽，仍可 hover（给 AI estimated）。 */
   locked?: boolean;
-  /** 仅 hover 时出现的说明，例如 `AI estimated`。平时不渲染可见文字。 */
+  /** 悬停 0.5s 后出现在光标右侧的说明，例如 `AI estimated`。样式与顶栏控件提示一致。 */
   hoverNote?: string;
 };
 
@@ -42,11 +43,58 @@ export default function GenreSidebarItem({
   hoverNote,
 }: GenreSidebarItemProps) {
   const [handleHovered, setHandleHovered] = useState(false);
+  const [tipVisible, setTipVisible] = useState(false);
+  const [tipPos, setTipPos] = useState<{ top: number; left: number } | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const showTimerRef = useRef<ReturnType<typeof window.setTimeout> | null>(null);
+  const pointerRef = useRef<{ x: number; y: number } | null>(null);
   const hasHoverIcon = GENRE_HOVER_ICON_SLUGS.has(iconSlug);
   const isPrefadedIcon = PREFADED_GENRE_ICON_SLUGS.has(iconSlug);
 
+  const clearShowTimer = useCallback(() => {
+    if (showTimerRef.current !== null) {
+      window.clearTimeout(showTimerRef.current);
+      showTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => clearShowTimer(), [clearShowTimer]);
+
+  useEffect(() => {
+    if (!tipVisible) return;
+    const hide = () => setTipVisible(false);
+    document.addEventListener('scroll', hide, true);
+    return () => document.removeEventListener('scroll', hide, true);
+  }, [tipVisible]);
+
+  const rememberPointer = useCallback((event: React.MouseEvent) => {
+    pointerRef.current = { x: event.clientX, y: event.clientY };
+  }, []);
+
+  const handleRowEnter = useCallback((event: React.MouseEvent) => {
+    if (!hoverNote) return;
+    rememberPointer(event);
+    clearShowTimer();
+    showTimerRef.current = window.setTimeout(() => {
+      showTimerRef.current = null;
+      const pointer = pointerRef.current;
+      if (!pointer) return;
+      setTipPos({ top: pointer.y, left: pointer.x + 12 });
+      setTipVisible(true);
+    }, 500);
+  }, [clearShowTimer, hoverNote, rememberPointer]);
+
+  const handleRowLeave = useCallback(() => {
+    clearShowTimer();
+    setTipVisible(false);
+  }, [clearShowTimer]);
+
   return (
     <div
+      ref={rootRef}
+      onMouseEnter={handleRowEnter}
+      onMouseMove={hoverNote ? rememberPointer : undefined}
+      onMouseLeave={handleRowLeave}
       className={`group/genreitem relative grid h-9 w-[203px] min-w-0 items-center rounded-md before:pointer-events-none before:absolute before:inset-y-0 before:left-[5px] before:w-[198px] before:rounded-md before:transition-opacity ${
         isDragging && !isInert ? 'opacity-50' : ''
       } ${
@@ -117,11 +165,6 @@ export default function GenreSidebarItem({
           ) : null}
         </span>
         <span className="min-w-0 flex-1 truncate">{label}</span>
-        {hoverNote ? (
-          <span className="ml-1 hidden shrink-0 whitespace-nowrap text-[9px] font-bold uppercase tracking-[0.02em] text-white/45 group-hover/genreitem:inline">
-            {hoverNote}
-          </span>
-        ) : null}
         {active && count !== undefined ? <span className="ml-1.5 mr-[-5px] shrink-0">{count}</span> : null}
       </button>
 
@@ -151,6 +194,18 @@ export default function GenreSidebarItem({
         />
       </span>
       )}
+      {tipVisible && tipPos && hoverNote
+        ? createPortal(
+            <span
+              role="tooltip"
+              className="pointer-events-none fixed z-[80] -translate-y-1/2 whitespace-nowrap rounded-md border border-white/15 bg-zinc-950/95 px-2 py-1 text-[11px] font-medium text-white shadow-md"
+              style={{ top: tipPos.top, left: tipPos.left }}
+            >
+              {hoverNote}
+            </span>,
+            document.body,
+          )
+        : null}
     </div>
   );
 }

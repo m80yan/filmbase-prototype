@@ -15,6 +15,93 @@ export const SIDEBAR_FILTER_LIST_REVEAL_LAG_MS = 180;
 /** hydrate 错峰淡入起点 opacity（相对 loading 的 0.45 更明显）。 */
 export const SIDEBAR_FILTER_REVEAL_OPACITY_FROM = 0.18;
 
+/**
+ * 与 `App` 里 Framer 缓动 `[0.22, 1, 0.36, 1]` 相同，给侧栏 FLIP 的 CSS transition 用。
+ */
+export const SIDEBAR_FILTER_SECTION_REVEAL_EASE_CSS = 'cubic-bezier(0.22, 1, 0.36, 1)';
+
+/**
+ * 侧栏三块筛选区的 FLIP 过渡。只动画 `transform` 或 `opacity`，不动画 `height`。
+ *
+ * @param property 过渡属性
+ */
+export function sidebarFilterFlipTransition(property: 'transform' | 'opacity'): string {
+  return `${property} ${SIDEBAR_FILTER_SECTION_REVEAL_MS}ms ${SIDEBAR_FILTER_SECTION_REVEAL_EASE_CSS}`;
+}
+
+/**
+ * 布局已经落在新位置之后，把节点从上次记录的 `offsetTop` 用 `translateY` 滑回去。
+ * 每个方向只在调用时读一次布局，随后的 560ms 只改 transform。
+ *
+ * @param nodes 参与位移的区块，键在两次切换之间保持稳定
+ * @param previousTops 上次布局的 `offsetTop`，函数会改成这一次的值
+ * @param options.reducedMotion 为真时只更新记录，不播放
+ */
+export function playSidebarSectionFlip(
+  nodes: ReadonlyMap<string, HTMLElement>,
+  previousTops: Map<string, number>,
+  options: { reducedMotion: boolean },
+): void {
+  const elements = [...nodes.entries()];
+  const lists = elements.flatMap(([, el]) => [
+    ...el.querySelectorAll<HTMLElement>('[data-sidebar-flip-list]'),
+  ]);
+  for (const [, el] of elements) {
+    el.getAnimations().forEach((animation) => animation.cancel());
+    el.style.transition = 'none';
+    el.style.transform = '';
+  }
+  for (const list of lists) {
+    list.getAnimations().forEach((animation) => animation.cancel());
+    list.style.transition = 'none';
+    list.style.opacity = '';
+  }
+
+  const nextTops = new Map<string, number>();
+  for (const [id, el] of elements) nextTops.set(id, el.offsetTop);
+  const hadPrevious = previousTops.size > 0;
+  const moving: HTMLElement[] = [];
+  if (hadPrevious && !options.reducedMotion) {
+    for (const [id, el] of elements) {
+      const before = previousTops.get(id);
+      const after = nextTops.get(id);
+      if (before == null || after == null) continue;
+      const dy = before - after;
+      if (Math.abs(dy) < 0.5) continue;
+      el.style.transform = `translateY(${dy}px)`;
+      moving.push(el);
+    }
+  }
+  previousTops.clear();
+  for (const [id, top] of nextTops) previousTops.set(id, top);
+  if (!hadPrevious || options.reducedMotion || moving.length === 0) return;
+
+  for (const list of lists) list.style.opacity = String(SIDEBAR_FILTER_REVEAL_OPACITY_FROM);
+  void moving[0].offsetHeight;
+  const clearInline = (event: TransitionEvent) => {
+    const target = event.currentTarget;
+    if (!(target instanceof HTMLElement) || event.target !== target) return;
+    if (event.propertyName === 'transform') {
+      target.style.transition = '';
+      target.style.transform = '';
+    }
+    if (event.propertyName === 'opacity') {
+      target.style.transition = '';
+      target.style.opacity = '';
+    }
+  };
+  for (const el of moving) {
+    el.style.transition = sidebarFilterFlipTransition('transform');
+    el.style.transform = 'translateY(0px)';
+    el.addEventListener('transitionend', clearInline, { once: true });
+  }
+  for (const list of lists) {
+    list.style.transition = sidebarFilterFlipTransition('opacity');
+    list.style.opacity = '1';
+    list.addEventListener('transitionend', clearInline, { once: true });
+  }
+}
+
 export type SidebarFilterSectionId = 'genre' | 'year' | 'ratings';
 
 /** 自上而下渐显顺序。 */

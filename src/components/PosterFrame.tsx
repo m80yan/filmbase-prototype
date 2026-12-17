@@ -13,7 +13,7 @@ type PosterFrameProps = {
   loading?: 'eager' | 'lazy';
   fetchPriority?: 'high' | 'low' | 'auto';
   onLoad: () => void;
-  onError: () => void;
+  onError: (event: React.SyntheticEvent<HTMLImageElement>) => void;
 };
 
 /** 海报载入完成后淡入；与加载层淡出时长一致。 */

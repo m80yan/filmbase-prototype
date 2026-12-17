@@ -11,8 +11,13 @@ export interface Movie {
   personalRating: number;
   posterUrl: string;
   /**
+   * 库里的外链海报。有 `posterStoragePath` 时不作为首选；
+   * 签名失败或签名图加载失败时才回退到这里。不写回数据库。
+   */
+  posterExternalUrl?: string;
+  /**
    * 当海报来自 Supabase Storage 私有 bucket 时，保存真实 storage 路径。
-   * 用于后续写操作时正确更新 `poster_storage_path`，UI 仍只使用 `posterUrl`。
+   * 展示时优先把该路径签成 `posterUrl`；外链只留在 `posterExternalUrl`。
    */
   posterStoragePath?: string;
   badge?: string;

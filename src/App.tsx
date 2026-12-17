@@ -40,7 +40,7 @@ import {
   readCachedPublicLibrary,
   writeCachedPublicLibrary,
 } from './lib/libraryStartup';
-import { canSignPoster, nextSignAttempt, posterFrameMode, POSTER_SIGN_ATTEMPT_LIMIT } from './lib/posterFrameState';
+import { canSignPoster, isSignedStoragePosterUrl, nextSignAttempt, posterFrameMode, POSTER_SIGN_ATTEMPT_LIMIT, resolvePosterDisplayUrl } from './lib/posterFrameState';
 import { PosterFrame } from './components/PosterFrame';
 import { LibraryLoadingWall } from './components/LibraryLoadingWall';
 import type { LibraryLoadingWallPoster } from './lib/libraryLoadingWallPosters';
@@ -64,6 +64,7 @@ import {
   SIDEBAR_FILTER_LOADING_OPACITY,
   SIDEBAR_FILTER_REVEAL_OPACITY_FROM,
   SIDEBAR_FILTER_SECTION_REVEAL_MS,
+  playSidebarSectionFlip,
   useSidebarFilterStaggerReveal,
 } from './lib/sidebarFilterStaggerReveal';
 import { ClearSearchButton } from './components/ClearSearchButton';
@@ -110,7 +111,16 @@ function mergeMovieDetails(previous: Movie, incoming: Movie): Movie {
       ? incoming.productionCompanies
       : previous.productionCompanies,
     castDetails: incoming.castDetails?.length ? incoming.castDetails : previous.castDetails,
-    posterUrl: incoming.posterUrl?.trim() ? incoming.posterUrl : previous.posterUrl,
+    posterExternalUrl: incoming.posterExternalUrl?.trim()
+      ? incoming.posterExternalUrl
+      : previous.posterExternalUrl,
+    posterUrl:
+      isSignedStoragePosterUrl(previous.posterUrl) &&
+      previous.posterStoragePath === incoming.posterStoragePath
+        ? previous.posterUrl
+        : incoming.posterUrl?.trim()
+          ? incoming.posterUrl
+          : previous.posterUrl,
   };
 }
 
@@ -759,16 +769,24 @@ function getPreviewSliderMinPercent(fitScale: number): number {
  * @param movie 预览中的影片
  * @param pendingPosterUrl 选图待 Apply 时的 blob/object URL
  * @param isScopedPosterUploadOpen 是否处于预览内选图流程
+ * @param signFailed 这条 Storage 路径的签名已用尽
  */
 function getPosterPreviewDisplayedSrc(
   movie: Movie,
   pendingPosterUrl: string | null,
   isScopedPosterUploadOpen: boolean,
+  signFailed: boolean,
 ): string {
   if (isScopedPosterUploadOpen && pendingPosterUrl?.trim()) {
     return pendingPosterUrl.trim();
   }
-  return movie.posterUrl?.trim() ?? '';
+  return resolvePosterDisplayUrl({
+    posterUrl: movie.posterUrl,
+    posterExternalUrl: movie.posterExternalUrl,
+    hasStoragePath: Boolean(movie.posterStoragePath?.trim()),
+    signFailed,
+    signedImageFailed: false,
+  });
 }
 
 /**
@@ -5569,6 +5587,25 @@ export default function App() {
     return movies.find((movie) => movie.id === posterPreviewMovie.id) ?? posterPreviewMovie;
   }, [isPosterPreviewOpen, movies, posterPreviewMovie]);
   const isPreviewSidebarCollapsed = previewSidebarMovie != null;
+  const sidebarFlipNodesRef = useRef(new Map<string, HTMLDivElement>());
+  const sidebarFlipTopsRef = useRef(new Map<string, number>());
+  const setGenreFlipNode = useCallback((node: HTMLDivElement | null) => {
+    if (node) sidebarFlipNodesRef.current.set('genre', node);
+    else sidebarFlipNodesRef.current.delete('genre');
+  }, []);
+  const setYearFlipNode = useCallback((node: HTMLDivElement | null) => {
+    if (node) sidebarFlipNodesRef.current.set('year', node);
+    else sidebarFlipNodesRef.current.delete('year');
+  }, []);
+  const setRatingsFlipNode = useCallback((node: HTMLDivElement | null) => {
+    if (node) sidebarFlipNodesRef.current.set('ratings', node);
+    else sidebarFlipNodesRef.current.delete('ratings');
+  }, []);
+  useLayoutEffect(() => {
+    playSidebarSectionFlip(sidebarFlipNodesRef.current, sidebarFlipTopsRef.current, {
+      reducedMotion: prefersSidebarFilterReducedMotion,
+    });
+  }, [isPreviewSidebarCollapsed, prefersSidebarFilterReducedMotion]);
   const genreMixMockEnabled = isGenreMixMockEnabled(
     typeof window === 'undefined' ? null : window.location,
     typeof window === 'undefined' ? null : window.localStorage,
@@ -6360,7 +6397,7 @@ export default function App() {
                 isMoviesHydrated ? 'pointer-events-auto' : 'pointer-events-none'
               }`}
             >
-            <div>
+            <div ref={setGenreFlipNode} data-sidebar-flip="genre" className="relative bg-[var(--film-sidebar-bg)]">
               <motion.button
                 type="button"
                 initial={false}
@@ -6417,25 +6454,29 @@ export default function App() {
                 }}
                 className="overflow-hidden w-[203px]"
               >
+                {isPreviewSidebarCollapsed ? (
+                <ul data-sidebar-flip-list className="space-y-0.5 w-[203px]">
+                  {previewGenreDisplay.map((row, index) =>
+                    renderGenreSidebarRow(row.name, index, {
+                      label: previewGenreRowLabel(row),
+                      locked: true,
+                      hoverNote: row.estimated ? 'AI estimated' : undefined,
+                    }),
+                  )}
+                </ul>
+                ) : (
                 <ul
                   id="genre-filter-list"
                   ref={genreListRef}
+                  data-sidebar-flip-list
                   className="space-y-0.5 w-[203px]"
                   onPointerMove={onGenreListPointerMove}
                   onPointerUp={onGenreListPointerUp}
                   onPointerCancel={onGenreListPointerCancel}
                 >
                   <AnimatePresence initial={false}>
-                  {isPreviewSidebarCollapsed
-                    ? previewGenreDisplay.map((row, index) =>
-                        renderGenreSidebarRow(row.name, index, {
-                          label: previewGenreRowLabel(row),
-                          locked: true,
-                          hoverNote: row.estimated ? 'AI estimated' : undefined,
-                        }),
-                      )
-                    : primaryGenres.map(renderGenreSidebarRow)}
-                  {!isPreviewSidebarCollapsed && areGenreExtraRowsMounted ? (
+                  {primaryGenres.map(renderGenreSidebarRow)}
+                  {areGenreExtraRowsMounted ? (
                     <motion.li
                       key="genre-extra"
                       className={`genre-extra-rows overflow-hidden ${
@@ -6465,7 +6506,6 @@ export default function App() {
                       </ul>
                     </motion.li>
                   ) : null}
-                  {!isPreviewSidebarCollapsed ? (
                   <motion.li
                     key="genre-show-more"
                     className={`w-[198px] overflow-hidden ${isBackgroundInert ? 'opacity-[0.2]' : ''}`}
@@ -6514,13 +6554,13 @@ export default function App() {
                       </button>
                     )}
                   </motion.li>
-                  ) : null}
                   </AnimatePresence>
                 </ul>
+                )}
               </motion.div>
             </div>
 
-            <div>
+            <div ref={setYearFlipNode} data-sidebar-flip="year" className="relative z-[1] bg-[var(--film-sidebar-bg)]">
               <motion.button
                 type="button"
                 initial={false}
@@ -6577,22 +6617,14 @@ export default function App() {
                 }}
                 className="overflow-hidden w-[203px]"
               >
-                <ul className="space-y-0.5 w-[203px]">
-                  <AnimatePresence initial={false}>
+                <ul data-sidebar-flip-list className="space-y-0.5 w-[203px]">
                   {isPreviewSidebarCollapsed && previewSidebarMovie ? (
-                    <motion.li
-                      key={`preview-year-${previewSidebarMovie.year}`}
-                      className="w-[203px] overflow-hidden"
-                      initial={{ opacity: 0, y: 8 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -8 }}
-                      transition={sidebarRowCollapseTransition}
-                    >
+                    <li key={`preview-year-${previewSidebarMovie.year}`} className="w-[203px] overflow-hidden">
                       <PreviewSidebarYearRow
                         year={previewSidebarMovie.year}
                         dimmed={isBackgroundInert}
                       />
-                    </motion.li>
+                    </li>
                   ) : (
                   years.map((year, index) => {
                     const active = selectedYears.includes(year);
@@ -6608,14 +6640,7 @@ export default function App() {
                             ? 'short-before'
                             : 'normal';
                     return (
-                    <motion.li
-                      key={year}
-                      className="w-[203px] overflow-hidden"
-                      initial={{ opacity: 0, y: 8 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -8 }}
-                      transition={sidebarRowCollapseTransition}
-                    >
+                    <li key={year} className="w-[203px] overflow-hidden">
                       <SidebarYearTimelineFilterRow
                         label={year}
                         count={yearMovieCounts.get(year) ?? 0}
@@ -6627,16 +6652,15 @@ export default function App() {
                         onMouseEnter={() => setHoveredYearIndex(index)}
                         onMouseLeave={() => setHoveredYearIndex(null)}
                       />
-                    </motion.li>
+                    </li>
                     );
                   })
                   )}
-                  </AnimatePresence>
                 </ul>
               </motion.div>
             </div>
 
-            <div>
+            <div ref={setRatingsFlipNode} data-sidebar-flip="ratings" className="relative z-[2] bg-[var(--film-sidebar-bg)]">
               <motion.button
                 type="button"
                 initial={false}
@@ -6693,33 +6717,27 @@ export default function App() {
                 }}
                 className="overflow-hidden w-[203px]"
               >
-                <ul className="space-y-0.5 w-[203px]">
-                  <AnimatePresence initial={false}>
+                <ul data-sidebar-flip-list className="space-y-0.5 w-[203px]">
                   {isPreviewSidebarCollapsed && previewSidebarMovie ? (
-                    <motion.li
-                      key="preview-rating"
-                      className="w-[203px] overflow-hidden"
-                      initial={{ opacity: 0, y: 8 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -8 }}
-                      transition={sidebarRowCollapseTransition}
-                    >
+                    <>
+                    <li key="preview-rating" className="w-[203px] overflow-hidden">
                       <PreviewSidebarStarRating
                         value={previewSidebarMovie.personalRating || 0}
                         disabled={isBackgroundInert}
                         onChange={(nextRating) => handleRatingChange(previewSidebarMovie.id, nextRating)}
                       />
-                    </motion.li>
+                    </li>
+                    <li key="preview-external-ratings" className="w-[203px] overflow-hidden">
+                      <PreviewSidebarExternalRatingsRow
+                        imdbRating={previewSidebarMovie.imdbRating}
+                        rottenTomatoes={previewSidebarMovie.rottenTomatoes}
+                        dimmed={isBackgroundInert}
+                      />
+                    </li>
+                    </>
                   ) : (
                   ratings.map((rating) => (
-                    <motion.li
-                      key={rating}
-                      className="w-[203px] overflow-hidden"
-                      initial={{ opacity: 0, y: 8 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -8 }}
-                      transition={sidebarRowCollapseTransition}
-                    >
+                    <li key={rating} className="w-[203px] overflow-hidden">
                       <SidebarMyRatingFilterRow
                         rating={rating}
                         count={ratingMovieCounts.get(rating) ?? 0}
@@ -6727,10 +6745,9 @@ export default function App() {
                         isInert={isBackgroundInert}
                         onClick={() => toggleFilter(selectedRatings, rating, setSelectedRatings)}
                       />
-                    </motion.li>
+                    </li>
                   ))
                   )}
-                  </AnimatePresence>
                 </ul>
               </motion.div>
             </div>
@@ -6738,7 +6755,7 @@ export default function App() {
           </nav>
         </div>
 
-        <div className="mt-auto flex-shrink-0 min-w-[242px]">
+        <div className="mt-auto w-full min-w-[223px] flex-shrink-0">
           {isPreviewSidebarCollapsed && previewSidebarMovie ? (
             <PreviewSidebarTrailerBlock
               title={previewSidebarMovie.title}
@@ -6761,7 +6778,7 @@ export default function App() {
           <button
             type="button"
             onClick={resetFilters}
-            className={`group/allfilms flex h-9 w-full items-center rounded-lg text-[11px] font-bold tracking-wider transition-colors ${
+            className={`group/allfilms flex h-9 w-full items-center rounded-lg text-[12px] font-bold tracking-wider transition-colors ${
               isPreviewLibraryChromeDimmed
                 ? 'pointer-events-none cursor-default text-white/15'
                 : isAllFilmsDefaultView
@@ -6823,7 +6840,7 @@ export default function App() {
               setSearchQuery('');
               setIsRecentlyAddedFilter(true);
             }}
-            className={`group/recent flex h-9 w-full items-center rounded-lg text-[11px] font-bold tracking-wider transition-colors ${
+            className={`group/recent flex h-9 w-full items-center rounded-lg text-[12px] font-bold tracking-wider transition-colors ${
               isRecentlyAddedDisabled
                 ? 'cursor-default text-white/15'
                 : isRecentlyAddedFilter
@@ -7649,7 +7666,14 @@ export default function App() {
               ) : (
                 <>
                   {previewNaturalSize.w} × {previewNaturalSize.h},{' '}
-                  {inferPosterImageFormatLabel(posterPreviewMovie.posterUrl)}
+                  {inferPosterImageFormatLabel(
+                    getPosterPreviewDisplayedSrc(
+                      posterPreviewMovie,
+                      pendingPosterUrl,
+                      isScopedPosterUploadOpen,
+                      posterSignFailedIds.has(posterPreviewMovie.id),
+                    ),
+                  )}
                   {posterPreviewZoomHintSuffix}
                 </>
               )}
@@ -8272,11 +8296,19 @@ export default function App() {
               >
                   <img draggable={false}
                     ref={previewPosterImgRef}
-                    src={getPosterPreviewDisplayedSrc(
-                      posterPreviewMovie,
-                      pendingPosterUrl,
-                      isScopedPosterUploadOpen,
-                    )}
+                    src={
+                      getPosterPreviewDisplayedSrc(
+                        posterPreviewMovie,
+                        pendingPosterUrl,
+                        isScopedPosterUploadOpen,
+                        posterSignFailedIds.has(posterPreviewMovie.id),
+                      ) || undefined
+                    }
+                    onError={() => {
+                      const storagePath = posterPreviewMovie.posterStoragePath?.trim();
+                      if (!storagePath || !isSignedStoragePosterUrl(posterPreviewMovie.posterUrl)) return;
+                      void refreshPosterSignedUrlOnce(posterPreviewMovie.id, storagePath);
+                    }}
                     alt={posterPreviewMovie.title}
                     referrerPolicy="no-referrer"
                     onPointerEnter={() => {
@@ -8611,6 +8643,7 @@ export default function App() {
                             posterPreviewMovie,
                             pendingPosterUrl,
                             isScopedPosterUploadOpen,
+                            posterSignFailedIds.has(posterPreviewMovie.id),
                           ) || previewPosterLiveSrc
                         }
                         centerTitle={posterPreviewMovie.title}
@@ -9886,9 +9919,81 @@ function PreviewSidebarStarRating({
 }
 
 /**
- * Preview 侧栏底部黑块。16:9。按钮距底 32px（与垂直居中冲突时以距底为准）。
- * 片名、连字符与 Cast 同为 12px 粗体（与侧栏 MY RATING 字号一致），颜色 #FFFFFF。
- * 连字符后保留一个空格。Cast 溢出时按网格 marquee 速度横向轮播，播放中停止。
+ * 分数是否缺失。0 与非有限值都当成拿不到，侧栏仍画出灰行。
+ *
+ * @param value IMDb 分数或 RT 百分比
+ */
+function isPreviewExternalRatingMissing(value: number): boolean {
+  return !Number.isFinite(value) || value <= 0;
+}
+
+/**
+ * Preview 侧栏 MY RATING 下方的一行只读评分：IMDb 与 RT 并排。
+ * 彩色标与网格 hover 相同。分数文字与年份、类型条目同为 `text-white/70`。
+ * 缺数据时该侧用灰标和破折号，行高仍是 `h-9`。
+ * IMDb 黄黑标左缘与 Genre、日历图标左缘对齐（`pl-3`）。
+ *
+ * @param imdbRating 片库 IMDb 分数
+ * @param rottenTomatoes 片库 RT 百分比
+ * @param dimmed Trailer 播放时沿用现行 inert 色
+ */
+function PreviewSidebarExternalRatingsRow({
+  imdbRating,
+  rottenTomatoes,
+  dimmed,
+}: {
+  imdbRating: number;
+  rottenTomatoes: number;
+  dimmed: boolean;
+}) {
+  const imdbMissing = isPreviewExternalRatingMissing(imdbRating);
+  const rtMissing = isPreviewExternalRatingMissing(rottenTomatoes);
+  const imdbScore = imdbMissing ? '\u2014' : formatImdbRating(imdbRating);
+  const rtScore = rtMissing ? '\u2014' : formatRottenTomatoesPercent(rottenTomatoes);
+  const scoreClass = (missing: boolean) =>
+    `text-[13px] font-bold leading-5 tabular-nums ${
+      dimmed ? 'text-white/15' : missing ? 'text-white/40' : 'text-white/70'
+    }`;
+
+  return (
+    <div className="flex h-9 w-full items-center gap-3 pl-3 pr-2.5" aria-disabled="true">
+      <span className="flex items-center gap-1" aria-label={`IMDb ${imdbScore}`}>
+        <img
+          draggable={false}
+          src={imdbMissing ? RATINGS_ICON.imdbMuted : RATINGS_ICON.imdbColor}
+          alt=""
+          width={60}
+          height={32}
+          className={`pointer-events-none h-[18px] w-auto max-w-none shrink-0 object-contain ${
+            dimmed ? 'opacity-15' : ''
+          }`}
+          decoding="async"
+        />
+        <span className={scoreClass(imdbMissing)}>{imdbScore}</span>
+      </span>
+      <span className="flex items-center gap-1" aria-label={`Rotten Tomatoes ${rtScore}`}>
+        <img
+          draggable={false}
+          src={rtMissing ? RATINGS_ICON.rtMuted : rottenTomatoesColorIconPath(rottenTomatoes)}
+          alt=""
+          width={32}
+          height={32}
+          className={`pointer-events-none h-[18px] w-[18px] shrink-0 object-contain ${
+            dimmed ? 'opacity-15' : ''
+          }`}
+          decoding="async"
+        />
+        <span className={scoreClass(rtMissing)}>{rtScore}</span>
+      </span>
+    </div>
+  );
+}
+
+/**
+ * Preview 侧栏底部黑块。16:9。按钮距底 32px，不随文案行数移动。
+ * 片名和 Cast 在按钮上方的区域里垂直居中，并且水平居中。第一行过长才截断。
+ * 第二行是 Cast 轮播，不再加连字符。轮播进行时贴左缘滚动，静止时居中。
+ * 片名 13px 粗体；Cast 12px 粗体，颜色与类型、年份条目一致。溢出时按网格 marquee 速度横向轮播，播放中停止。
  *
  * @param title 现有片名字段；库里没有单独的 trailer 标题
  * @param cast 演职员表，连接方式与网格 ` · ` 一致
@@ -9912,7 +10017,7 @@ function PreviewSidebarTrailerBlock({
   onPlay: () => void;
 }) {
   const castLine = cast.map((name) => name.trim()).filter(Boolean).join(' · ');
-  const viewportRef = useRef<HTMLSpanElement>(null);
+  const viewportRef = useRef<HTMLParagraphElement>(null);
   const castMeasureRef = useRef<HTMLSpanElement>(null);
   const [marqueeSec, setMarqueeSec] = useState<number | null>(null);
 
@@ -9939,20 +10044,18 @@ function PreviewSidebarTrailerBlock({
   }, [castLine, playing]);
 
   const scrolling = marqueeSec != null && !playing;
-  const titleTone = dimmed ? 'text-white/15' : 'text-[#FFFFFF]';
+  const castTone = dimmed ? 'text-white/15' : 'text-white/70';
 
   return (
-    <div className="relative aspect-video w-full bg-black px-4 pt-3">
-      <p
-        className={`flex min-w-0 items-baseline text-[12px] font-bold leading-snug ${titleTone}`}
-        title={castLine ? `${title} - ${castLine}` : title}
-      >
-        <span className="min-w-0 max-w-[46%] shrink truncate">{title}</span>
+    <div className="relative aspect-video w-full bg-black">
+      <div className="absolute inset-x-4 top-0 bottom-16 flex flex-col justify-center text-center font-bold leading-snug">
+        <p className={`truncate text-[13px] ${dimmed ? 'text-white/15' : 'text-[#FFFFFF]'}`} title={title}>{title}</p>
         {castLine ? (
-          <span className="shrink-0 whitespace-pre">{' -\u00A0'}</span>
-        ) : null}
-        {castLine ? (
-          <span ref={viewportRef} className="min-w-0 flex-1 overflow-hidden font-bold">
+          <p
+            ref={viewportRef}
+            className={`overflow-hidden text-[12px] ${scrolling ? 'text-left' : ''} ${castTone}`}
+            title={castLine}
+          >
             <span
               className="inline-flex whitespace-nowrap"
               style={scrolling ? { animation: `marquee ${marqueeSec}s linear infinite` } : undefined}
@@ -9960,9 +10063,9 @@ function PreviewSidebarTrailerBlock({
               <span ref={castMeasureRef}>{castLine}</span>
               {scrolling ? <span aria-hidden>{castLine}</span> : null}
             </span>
-          </span>
+          </p>
         ) : null}
-      </p>
+      </div>
       <button
         type="button"
         disabled={disabled}
@@ -10273,6 +10376,8 @@ function MovieCard({
    * 指针进入网格卡片且 cast 溢出时递增；与 `movie.id` 拼成跑马灯 `key`，每次 hover 从 `translateX(0)` 重播。
    */
   const [castMarqueeRunKey, setCastMarqueeRunKey] = useState(0);
+  /** 网格海报 hover 时片名跑马灯重播（与 cast 同 `key` 模式）。 */
+  const [titleMarqueeRunKey, setTitleMarqueeRunKey] = useState(0);
   const [titleMarqueeDurationSec, setTitleMarqueeDurationSec] = useState(CAST_MARQUEE_REF_DURATION_SEC);
   const [directorMarqueeDurationSec, setDirectorMarqueeDurationSec] = useState(CAST_MARQUEE_REF_DURATION_SEC);
   const [yearRuntimeMarqueeDurationSec, setYearRuntimeMarqueeDurationSec] = useState(
@@ -10284,6 +10389,23 @@ function MovieCard({
   const [isListStarringMarqueeHover, setIsListStarringMarqueeHover] = useState(false);
   /** 网格海报壳（aspect 框），供 hero 起点 `getBoundingClientRect`。 */
   const gridPosterShellRef = useRef<HTMLDivElement>(null);
+  /** 海报或评分区 hover：展示 IMDb/RT + 星级（移向星级时不立刻收起）。 */
+  const [gridRatingsExpanded, setGridRatingsExpanded] = useState(false);
+  const gridRatingsHoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const openGridRatingsMeta = useCallback(() => {
+    if (gridRatingsHoverTimerRef.current) {
+      clearTimeout(gridRatingsHoverTimerRef.current);
+      gridRatingsHoverTimerRef.current = null;
+    }
+    setGridRatingsExpanded(true);
+  }, []);
+  const scheduleCloseGridRatingsMeta = useCallback(() => {
+    if (gridRatingsHoverTimerRef.current) clearTimeout(gridRatingsHoverTimerRef.current);
+    gridRatingsHoverTimerRef.current = setTimeout(() => {
+      setGridRatingsExpanded(false);
+      gridRatingsHoverTimerRef.current = null;
+    }, 120);
+  }, []);
   /** 列表行海报壳（100×150），供 hero 起点。 */
   const listPosterShellRef = useRef<HTMLDivElement>(null);
   /** 海报位图是否已 `onLoad`（与 `isMetadataPending` 共同决定 loading 叠层）。 */
@@ -10309,10 +10431,20 @@ function MovieCard({
     setPosterFailed(false);
   }, [movie.id, movie.posterUrl]);
 
-  /** 只给进入视口的 Storage 海报签名，首屏不再为整库批量签名。 */
+  /**
+   * 有 Storage 路径且当前还不是签名地址时才签名。外链 `posterUrl` 不挡住签名。
+   * 签名失败后不再排队，展示层改用外链。
+   */
   useEffect(() => {
     const storagePath = movie.posterStoragePath?.trim();
-    if (!storagePath || movie.posterUrl.trim() || !onRefreshPosterSignedUrl) return;
+    if (
+      !storagePath ||
+      isSignedStoragePosterUrl(movie.posterUrl) ||
+      posterSignFailed ||
+      !onRefreshPosterSignedUrl
+    ) {
+      return;
+    }
     const el = libraryItemRootElRef.current;
     if (!el || typeof IntersectionObserver === 'undefined') {
       void onRefreshPosterSignedUrl(movie.id, storagePath);
@@ -10328,7 +10460,7 @@ function MovieCard({
     );
     observer.observe(el);
     return () => observer.disconnect();
-  }, [movie.id, movie.posterStoragePath, movie.posterUrl, onRefreshPosterSignedUrl, posterSignEpoch]);
+  }, [movie.id, movie.posterStoragePath, movie.posterUrl, onRefreshPosterSignedUrl, posterSignEpoch, posterSignFailed]);
 
   React.useEffect(() => {
     let overflowRafId: number | null = null;
@@ -10411,6 +10543,11 @@ function MovieCard({
       resizeObserver?.disconnect();
       observedOverflowTargets.clear();
       setHoverRating(null);
+      if (gridRatingsHoverTimerRef.current) {
+        clearTimeout(gridRatingsHoverTimerRef.current);
+        gridRatingsHoverTimerRef.current = null;
+      }
+      setGridRatingsExpanded(false);
     };
   }, [
     movie.title,
@@ -10703,11 +10840,22 @@ function MovieCard({
     );
   };
 
-  const posterImageFailed = posterFailed || posterSignFailed;
+  const hasPosterStoragePath = Boolean(movie.posterStoragePath?.trim());
+  const resolvedPosterUrl = resolvePosterDisplayUrl({
+    posterUrl: movie.posterUrl,
+    posterExternalUrl: movie.posterExternalUrl,
+    hasStoragePath: hasPosterStoragePath,
+    signFailed: posterSignFailed,
+    signedImageFailed: false,
+  });
+  const retryingSignedPoster = posterFailed && isSignedStoragePosterUrl(resolvedPosterUrl) && !posterSignFailed;
+  const externalPosterFailed = posterFailed && Boolean(resolvedPosterUrl) && !isSignedStoragePosterUrl(resolvedPosterUrl);
+  const displayPosterUrl = retryingSignedPoster || externalPosterFailed ? '' : resolvedPosterUrl;
+  const posterImageFailed = externalPosterFailed || (posterSignFailed && !resolvedPosterUrl);
   const showPosterSlotLoading =
     posterFrameMode({
-      posterUrl: movie.posterUrl,
-      hasStoragePath: Boolean(movie.posterStoragePath?.trim()),
+      posterUrl: displayPosterUrl,
+      hasStoragePath: hasPosterStoragePath,
       imageFailed: posterImageFailed,
       isMetadataPending: movie.isMetadataPending,
     }) !== 'image' || !posterNaturalLoaded;
@@ -10715,22 +10863,27 @@ function MovieCard({
   /**
    * 海报加载失败时重新排队签名。次数用尽后才留下占位。
    */
-  const handlePosterImgError = useCallback(() => {
+  const handlePosterImgError = useCallback((event: React.SyntheticEvent<HTMLImageElement>) => {
     setPosterNaturalLoaded(true);
+    const failedSrc = event.currentTarget.currentSrc || event.currentTarget.src;
     const storagePath = movie.posterStoragePath?.trim();
-    if (!storagePath || !onRefreshPosterSignedUrl) {
+    const external = movie.posterExternalUrl?.trim() ?? '';
+    if (!storagePath || !isSignedStoragePosterUrl(failedSrc) || !onRefreshPosterSignedUrl) {
       setPosterFailed(true);
       return;
     }
+    setPosterFailed(true);
     void onRefreshPosterSignedUrl(movie.id, storagePath).then((nextUrl) => {
-      if (!nextUrl) {
-        setPosterFailed(true);
+      if (nextUrl) {
+        setPosterFailed(false);
+        setPosterNaturalLoaded(false);
         return;
       }
-      setPosterFailed(false);
+      // 签名用尽：有外链就改画外链，没有才留占位。
+      setPosterFailed(!external);
       setPosterNaturalLoaded(false);
     });
-  }, [movie.id, movie.posterStoragePath, onRefreshPosterSignedUrl]);
+  }, [movie.id, movie.posterExternalUrl, movie.posterStoragePath, onRefreshPosterSignedUrl]);
 
   /**
    * 列表行入场/退场不用 `opacity`：与 `border-b` 同层时易与背景色 transition 合成出分割线「白闪」，仅用横向位移。
@@ -10795,8 +10948,8 @@ function MovieCard({
           >
             <PosterFrame
               title={movie.title}
-              posterUrl={movie.posterUrl}
-              hasStoragePath={Boolean(movie.posterStoragePath?.trim())}
+              posterUrl={displayPosterUrl}
+              hasStoragePath={hasPosterStoragePath}
               imageFailed={posterImageFailed}
               naturalLoaded={posterNaturalLoaded}
               isMetadataPending={movie.isMetadataPending}
@@ -10832,16 +10985,16 @@ function MovieCard({
               Play Trailer
             </button>
           </div>
-          {/** 片名 `text-base`/`leading-6`；`pt` 小于他列，首行略上移，year·runtime 仍与 starring 第 2 行对齐 */}
+          {/** 片名与网格 Title 同 `text-sm`/`leading-relaxed`/`tracking-tight`；`pt` 小于他列，year·runtime 仍与 starring 第 2 行对齐 */}
           <div
             className="relative flex min-h-0 flex-1 flex-col items-start justify-start text-left"
             style={{ paddingTop: LIST_TITLE_COLUMN_PT_PX }}
           >
             {/** 溢出时与网格 poster 同 `marquee` 线速，非 hover 亦滚动 */}
-            <div className="relative h-6 min-w-0 w-full shrink-0 overflow-hidden">
+            <div className="relative min-h-5 min-w-0 w-full shrink-0 overflow-hidden">
               <h3
                 ref={titleRef}
-                className={`w-full truncate text-base font-semibold leading-6 tracking-wide text-white/90 transition-colors group-hover:text-white ${
+                className={`w-full truncate text-sm font-semibold leading-relaxed tracking-tight text-white/90 transition-colors group-hover:text-white ${
                   isTitleOverflowing ? 'opacity-0' : ''
                 }`}
               >
@@ -10851,7 +11004,7 @@ function MovieCard({
                 <div className="pointer-events-none absolute inset-0 overflow-hidden">
                   <div
                     ref={titleMarqueeStripRef}
-                    className="flex w-max whitespace-nowrap text-base font-semibold leading-6 tracking-wide text-white/90 transform-gpu will-change-transform [backface-visibility:hidden] transition-colors group-hover:text-white"
+                    className="flex w-max whitespace-nowrap text-sm font-semibold leading-relaxed tracking-tight text-white/90 transform-gpu will-change-transform [backface-visibility:hidden] transition-colors group-hover:text-white"
                     style={{
                       animation: `marquee ${titleMarqueeDurationSec}s linear infinite`,
                     }}
@@ -10995,6 +11148,8 @@ function MovieCard({
     );
   }
 
+  const showGridTitleMarquee = gridRatingsExpanded && isTitleOverflowing;
+
   return (
     <motion.div
       ref={setLibraryItemRootRef}
@@ -11011,13 +11166,18 @@ function MovieCard({
       <div
         ref={gridPosterShellRef}
         data-testid="grid-poster-shell"
-        className={`relative aspect-[2/3] overflow-hidden mb-3 shadow-2xl transition-all duration-150 ease-out origin-bottom border-none ${
+        className={`peer/poster relative aspect-[2/3] overflow-hidden mb-3 shadow-2xl transition-all duration-150 ease-out origin-bottom border-none ${
           showPosterSlotLoading ? 'bg-[#1F1F1F]' : ''
         } ${
           isEditing
             ? 'group/posteredit rounded-[16px] group-hover/posteredit:rounded-none group-hover:rounded-none'
             : 'rounded-none group-hover:rounded-none'
         } ${!isEditing ? 'group-hover:scale-115' : ''}`}
+        onMouseEnter={() => {
+          openGridRatingsMeta();
+          if (isTitleOverflowing) setTitleMarqueeRunKey((k) => k + 1);
+        }}
+        onMouseLeave={scheduleCloseGridRatingsMeta}
       >
         {isEditing && (
           <button
@@ -11053,8 +11213,8 @@ function MovieCard({
         ) : null}
         <PosterFrame
           title={movie.title}
-          posterUrl={movie.posterUrl}
-          hasStoragePath={Boolean(movie.posterStoragePath?.trim())}
+          posterUrl={displayPosterUrl}
+          hasStoragePath={hasPosterStoragePath}
           imageFailed={posterImageFailed}
           naturalLoaded={posterNaturalLoaded}
           isMetadataPending={movie.isMetadataPending}
@@ -11231,82 +11391,95 @@ function MovieCard({
       </div>
 
       <div className="min-w-0 w-full space-y-2">
-        <div className="relative h-6 min-w-0 w-full overflow-hidden">
-          <div 
-            ref={titleRef} 
-            className={`block min-w-0 w-full truncate text-base font-semibold leading-6 tracking-wide transition-colors group-hover:text-white ${isTitleOverflowing ? 'group-hover:opacity-0' : ''}`}
+        <div className="relative min-h-5 min-w-0 w-full overflow-hidden">
+          <div
+            ref={titleRef}
+            className={`block min-w-0 w-full truncate text-sm font-semibold leading-relaxed tracking-tight transition-colors ${
+              gridRatingsExpanded ? 'text-white' : ''
+            } ${showGridTitleMarquee ? 'opacity-0' : 'opacity-100'}`}
           >
             {movie.title}
           </div>
-          
-          {isTitleOverflowing && (
-            <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-300">
+
+          {isTitleOverflowing ? (
+            <div
+              className={`pointer-events-none absolute inset-0 transition-opacity duration-300 ${
+                showGridTitleMarquee ? 'opacity-100' : 'opacity-0'
+              }`}
+            >
               <div
+                key={`${movie.id}-title-marquee-${titleMarqueeRunKey}`}
                 ref={titleMarqueeStripRef}
-                className="flex w-max whitespace-nowrap text-base font-semibold leading-6 tracking-wide text-white transform-gpu will-change-transform [backface-visibility:hidden]"
+                className="flex w-max whitespace-nowrap text-sm font-semibold leading-relaxed tracking-tight text-white transform-gpu will-change-transform [backface-visibility:hidden]"
                 style={{
-                  animation: `marquee ${titleMarqueeDurationSec}s linear infinite`,
+                  animation: showGridTitleMarquee
+                    ? `marquee ${titleMarqueeDurationSec}s linear infinite`
+                    : 'none',
                 }}
               >
                 <span className="pr-8">{movie.title}</span>
                 <span className="pr-8">{movie.title}</span>
               </div>
             </div>
-          )}
+          ) : null}
         </div>
-        
-        <div className="flex flex-col gap-2 text-sm text-white/60 group-hover:text-white transition-colors tracking-wider">
-          <div className="flex items-center justify-between h-5 font-bold">
-            <div className="flex items-center gap-1" aria-label={`IMDb ${formatImdbRating(movie.imdbRating)}`}>
-              {/** 与列表行 hover 一致：18px 高、60×32 等比宽；`gap-1` 与行 `h-5` 不变 */}
-              <div className="relative h-[18px] w-[calc(18px*60/32)] shrink-0">
-                <img draggable={false}
-                  src={RATINGS_ICON.imdbMuted}
-                  alt=""
-                  width={60}
-                  height={32}
-                  className="pointer-events-none absolute left-1/2 top-1/2 h-[18px] w-auto max-w-none -translate-x-1/2 -translate-y-1/2 object-contain opacity-100 transition-opacity duration-200 group-hover:opacity-0"
-                  decoding="async"
-                />
-                <img draggable={false}
+
+        <div
+          className="flex flex-col gap-2 text-sm tracking-wider"
+          onMouseEnter={openGridRatingsMeta}
+          onMouseLeave={scheduleCloseGridRatingsMeta}
+        >
+          <div className="relative h-5 shrink-0 font-bold">
+            <span
+              className={`flex h-5 items-center text-sm font-semibold leading-relaxed tracking-tight text-[#696969] transition-opacity duration-200 ${
+                gridRatingsExpanded ? 'invisible opacity-0' : 'opacity-100'
+              }`}
+            >
+              {movie.year > 0 ? String(movie.year) : '\u00a0'}
+            </span>
+            <div
+              className={`absolute inset-0 flex items-center justify-between text-white transition-opacity duration-200 ${
+                gridRatingsExpanded
+                  ? 'visible opacity-100'
+                  : 'pointer-events-none invisible opacity-0'
+              }`}
+            >
+              <div className="flex items-center gap-1" aria-label={`IMDb ${formatImdbRating(movie.imdbRating)}`}>
+                <img
+                  draggable={false}
                   src={RATINGS_ICON.imdbColor}
                   alt=""
                   width={60}
                   height={32}
-                  className="pointer-events-none absolute left-1/2 top-1/2 h-[18px] w-auto max-w-none -translate-x-1/2 -translate-y-1/2 object-contain opacity-0 transition-opacity duration-200 group-hover:opacity-100"
+                  className="pointer-events-none h-[18px] w-auto max-w-none shrink-0 object-contain"
                   decoding="async"
                 />
+                <span className="text-[13px] leading-5 font-bold tabular-nums text-white">
+                  {formatImdbRating(movie.imdbRating)}
+                </span>
               </div>
-              <span className="text-[13px] leading-5 font-bold tabular-nums text-white/40 group-hover:font-bold group-hover:text-white">
-                {formatImdbRating(movie.imdbRating)}
-              </span>
-            </div>
-            <div className="flex items-center gap-1" aria-label={`Rotten Tomatoes ${formatRottenTomatoesPercent(movie.rottenTomatoes)}`}>
-              <div className="relative h-[18px] w-[18px] shrink-0">
-                <img draggable={false}
-                  src={RATINGS_ICON.rtMuted}
-                  alt=""
-                  width={32}
-                  height={32}
-                  className="pointer-events-none absolute inset-0 m-auto h-[18px] w-[18px] object-contain opacity-100 transition-opacity duration-200 group-hover:opacity-0"
-                  decoding="async"
-                />
-                <img draggable={false}
+              <div className="flex items-center gap-1" aria-label={`Rotten Tomatoes ${formatRottenTomatoesPercent(movie.rottenTomatoes)}`}>
+                <img
+                  draggable={false}
                   src={rottenTomatoesColorIconPath(movie.rottenTomatoes)}
                   alt=""
                   width={32}
                   height={32}
-                  className="pointer-events-none absolute inset-0 m-auto h-[18px] w-[18px] object-contain opacity-0 transition-opacity duration-200 group-hover:opacity-100"
+                  className="pointer-events-none h-[18px] w-[18px] shrink-0 object-contain"
                   decoding="async"
                 />
+                <span className="text-[13px] leading-5 font-bold tabular-nums text-white">
+                  {formatRottenTomatoesPercent(movie.rottenTomatoes)}
+                </span>
               </div>
-              <span className="text-[13px] leading-5 font-bold tabular-nums text-white/40 group-hover:font-bold group-hover:text-white">
-                {formatRottenTomatoesPercent(movie.rottenTomatoes)}
-              </span>
             </div>
           </div>
-          
-          <div className="flex items-baseline font-medium">
+
+          <div
+            className={`flex items-baseline font-medium transition-opacity duration-200 ${
+              gridRatingsExpanded ? 'visible opacity-100' : 'pointer-events-none invisible opacity-0'
+            }`}
+          >
             {StarRating({ align: 'start' })}
           </div>
         </div>

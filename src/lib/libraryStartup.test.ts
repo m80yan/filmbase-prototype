@@ -133,4 +133,16 @@ describe('startup fallback budget', () => {
     expect(cached[0].plot).toBeUndefined();
     expect(cached[0].castDetails).toBeUndefined();
   });
+
+  it('keeps the external poster when the live url is only a signed one', () => {
+    const cached = moviesForStartupCache([
+      {
+        ...movie('signed'),
+        posterUrl: 'https://example.supabase.co/storage/v1/object/sign/filmbase-posters/a?token=1',
+        posterExternalUrl: 'https://image.tmdb.org/t/p/w500/a.jpg',
+      },
+    ]);
+    expect(cached[0].posterUrl).toBe('https://image.tmdb.org/t/p/w500/a.jpg');
+    expect(cached[0].posterExternalUrl).toBeUndefined();
+  });
 });
