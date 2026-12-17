@@ -76,7 +76,6 @@ import {
 } from './lib/genreSidebarOrder';
 import {
   isGenreMixMockEnabled,
-  previewGenreRowLabel,
   previewGenreRows,
 } from './lib/previewSidebarMorph';
 
@@ -4279,7 +4278,7 @@ export default function App() {
   const renderGenreSidebarRow = (
     genre: string,
     index: number,
-    options?: { label?: string; locked?: boolean; hoverNote?: string },
+    options?: { label?: string; locked?: boolean; hoverNote?: string; trailingLabel?: string },
   ) => {
     const locked = options?.locked === true;
     const isDragged = !locked && genreDragFromIndex === index;
@@ -4317,6 +4316,7 @@ export default function App() {
       >
         <GenreSidebarItem
           label={options?.label ?? genre}
+          trailingLabel={options?.trailingLabel}
           hoverNote={options?.hoverNote}
           locked={locked}
           active={!locked && selectedGenres.includes(genre)}
@@ -6458,7 +6458,8 @@ export default function App() {
                 <ul data-sidebar-flip-list className="space-y-0.5 w-[203px]">
                   {previewGenreDisplay.map((row, index) =>
                     renderGenreSidebarRow(row.name, index, {
-                      label: previewGenreRowLabel(row),
+                      label: row.name,
+                      trailingLabel: row.percent == null ? undefined : `${row.percent}%`,
                       locked: true,
                       hoverNote: row.estimated ? 'AI estimated' : undefined,
                     }),

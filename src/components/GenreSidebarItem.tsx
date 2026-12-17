@@ -23,8 +23,16 @@ export type GenreSidebarItemProps = {
   isInert: boolean;
   /** Preview 收拢行：不筛选、不拖拽，仍可 hover（给 AI estimated）。 */
   locked?: boolean;
-  /** 悬停 0.5s 后出现在光标右侧的说明，例如 `AI estimated`。样式与顶栏控件提示一致。 */
+  /**
+   * 悬停 0.5s 后的说明，例如 `AI estimated`。有百分比时出现在百分比右侧 12px，否则在光标右侧。
+   * 样式与顶栏控件提示一致。
+   */
   hoverNote?: string;
+  /**
+   * Preview 百分比，如 `50%`。右缘距侧栏右缘 40px。
+   * 行在 `aside` 的 `pr-4`（16px）里，所以相对本行是 24px。
+   */
+  trailingLabel?: string;
 };
 
 /**
@@ -41,11 +49,13 @@ export default function GenreSidebarItem({
   isInert,
   locked = false,
   hoverNote,
+  trailingLabel,
 }: GenreSidebarItemProps) {
   const [handleHovered, setHandleHovered] = useState(false);
   const [tipVisible, setTipVisible] = useState(false);
   const [tipPos, setTipPos] = useState<{ top: number; left: number } | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  const trailingRef = useRef<HTMLSpanElement>(null);
   const showTimerRef = useRef<ReturnType<typeof window.setTimeout> | null>(null);
   const pointerRef = useRef<{ x: number; y: number } | null>(null);
   const hasHoverIcon = GENRE_HOVER_ICON_SLUGS.has(iconSlug);
@@ -77,6 +87,13 @@ export default function GenreSidebarItem({
     clearShowTimer();
     showTimerRef.current = window.setTimeout(() => {
       showTimerRef.current = null;
+      const trailing = trailingRef.current;
+      if (trailing) {
+        const rect = trailing.getBoundingClientRect();
+        setTipPos({ top: rect.top + rect.height / 2, left: rect.right + 12 });
+        setTipVisible(true);
+        return;
+      }
       const pointer = pointerRef.current;
       if (!pointer) return;
       setTipPos({ top: pointer.y, left: pointer.x + 12 });
@@ -130,6 +147,7 @@ export default function GenreSidebarItem({
               : 'font-medium text-white/70 group-hover/genreitem:text-white'
         }`}
       >
+        {/* Preview 锁定行保持普通图标：不挂 hover 资源，悬停也不改透明度。 */}
         <span className="relative mr-[10px] h-[20px] w-[20px] shrink-0">
           <img
             draggable={false}
@@ -137,19 +155,23 @@ export default function GenreSidebarItem({
             alt=""
             width={20}
             height={20}
-            className={`pointer-events-none h-[20px] w-[20px] transition-opacity ${
+            className={`pointer-events-none h-[20px] w-[20px] ${locked ? '' : 'transition-opacity'} ${
               isInert
                 ? isPrefadedIcon ? 'opacity-[0.375]' : 'opacity-15'
-                : hasHoverIcon
-                  ? active ? 'opacity-0' : 'opacity-100 group-hover/genreitem:opacity-0'
-                  : active || isPrefadedIcon
+                : locked
+                  ? hasHoverIcon || isPrefadedIcon
                     ? 'opacity-100'
-                    : 'opacity-40 group-hover/genreitem:opacity-100'
+                    : 'opacity-40'
+                  : hasHoverIcon
+                    ? active ? 'opacity-0' : 'opacity-100 group-hover/genreitem:opacity-0'
+                    : active || isPrefadedIcon
+                      ? 'opacity-100'
+                      : 'opacity-40 group-hover/genreitem:opacity-100'
             }`}
             decoding="async"
             aria-hidden
           />
-          {hasHoverIcon && !isInert ? (
+          {hasHoverIcon && !isInert && !locked ? (
             <img
               draggable={false}
               src={`/icons/${iconSlug}-hover.svg`}
@@ -164,7 +186,15 @@ export default function GenreSidebarItem({
             />
           ) : null}
         </span>
-        <span className="min-w-0 flex-1 truncate">{label}</span>
+        <span className={`min-w-0 flex-1 truncate ${trailingLabel ? 'pr-16' : ''}`}>{label}</span>
+        {trailingLabel ? (
+          <span
+            ref={trailingRef}
+            className="pointer-events-none absolute right-6 top-1/2 -translate-y-1/2 tabular-nums"
+          >
+            {trailingLabel}
+          </span>
+        ) : null}
         {active && count !== undefined ? <span className="ml-1.5 mr-[-5px] shrink-0">{count}</span> : null}
       </button>
 
