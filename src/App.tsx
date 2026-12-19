@@ -93,6 +93,11 @@ import {
   isGenreMixMockEnabled,
   previewGenreRows,
 } from './lib/previewSidebarMorph';
+import {
+  filterMoviesByLibraryTitleSearch,
+  movieTitleMatchesLibrarySearch,
+  nextPreviewSearchHighlightIndex,
+} from './lib/previewLibrarySearch';
 
 /**
  * 共享库不可用时显示的本地片单。去掉三部不在当前演示库里的 seed。
@@ -1918,6 +1923,13 @@ export default function App() {
   const detailsRequestedRef = useRef(new Set<string>());
 
   const [searchQuery, setSearchQuery] = useState('');
+  /** Preview 内跳转搜索词；与 Grid/List 的 `searchQuery` 分开，避免退出后片库仍被过滤。 */
+  const [previewSearchQuery, setPreviewSearchQuery] = useState('');
+  const [previewSearchDropdownOpen, setPreviewSearchDropdownOpen] = useState(false);
+  const [previewSearchHighlight, setPreviewSearchHighlight] = useState(0);
+  const previewSearchRootRef = useRef<HTMLDivElement>(null);
+  /** Preview 退出变形期间暂留 Trailer 黑区，让它随底部两行回来一起上移。 */
+  const [sidebarTrailerHoldMovie, setSidebarTrailerHoldMovie] = useState<Movie | null>(null);
   const [selectedGenres, setSelectedGenres] = useState<string[]>([]);
   const [selectedYears, setSelectedYears] = useState<string[]>([]);
   const [selectedRatings, setSelectedRatings] = useState<number[]>([]);
@@ -3329,6 +3341,9 @@ export default function App() {
     setPosterUploadError('');
     setIsPosterPreviewOpen(false);
     setPosterPreviewMovie(null);
+    setPreviewSearchQuery('');
+    setPreviewSearchDropdownOpen(false);
+    setPreviewSearchHighlight(0);
     setIsPreviewTrailerPlaying(false);
     setIsInfoMode(false);
     setPreviewNaturalSize(null);
@@ -3504,6 +3519,11 @@ export default function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       if (isPosterPreviewEnterAnimating) return;
+      if (previewSearchDropdownOpen) {
+        e.preventDefault();
+        setPreviewSearchDropdownOpen(false);
+        return;
+      }
       if (isFilmDnaOpen) {
         e.preventDefault();
         exitFilmDnaMode();
@@ -3534,6 +3554,7 @@ export default function App() {
     isScopedPosterUploadOpen,
     pendingPosterUrl,
     isPosterApplying,
+    previewSearchDropdownOpen,
     exitFilmDnaMode,
     closePosterPreview,
   ]);
@@ -4934,7 +4955,7 @@ export default function App() {
         if (!isMovieRecentlyAdded(movie)) return false;
       }
 
-      const matchesSearch = movie.title.toLowerCase().includes(searchQuery.toLowerCase());
+      const matchesSearch = movieTitleMatchesLibrarySearch(movie.title, searchQuery);
       
       const matchesGenre =
         selectedGenres.length === 0 ||
@@ -5571,15 +5592,106 @@ export default function App() {
     isAddModalOpen ||
     isEditTrailerModalOpen;
   /**
-   * 搜索、All Films、Recently Added 在 Preview 里维持现行 dim，即使用户还能操作评分。
+   * All Films、Recently Added 与筛选 Clear 在 Preview 里维持现行 dim。
+   * 搜索在 Preview 中可用；Trailer 播放或侧栏 inert 时再 disable。
    */
   const isPreviewLibraryChromeDimmed = isBackgroundInert || isPosterPreviewOpen;
+  /**
+   * Preview 搜索不可用：Trailer 播放、Info / Film DNA、以及其它让侧栏 inert 的状态。
+   * 现行基线没有独立的 VHS 3D 表面；若日后该模式走 inert / 播放锁，搜索会一起关掉。
+   */
+  const isPreviewSearchDisabled =
+    isPosterPreviewOpen && (isBackgroundInert || isPreviewTrailerPlaying);
+  const isSidebarSearchInactive = isPosterPreviewOpen
+    ? isPreviewSearchDisabled
+    : isBackgroundInert;
+  const sidebarSearchValue = isPosterPreviewOpen ? previewSearchQuery : searchQuery;
+  const previewSearchResults = useMemo(
+    () =>
+      isPosterPreviewOpen
+        ? filterMoviesByLibraryTitleSearch(movies, previewSearchQuery)
+        : [],
+    [isPosterPreviewOpen, movies, previewSearchQuery],
+  );
+  const showPreviewSearchDropdown =
+    isPosterPreviewOpen &&
+    !isPreviewSearchDisabled &&
+    previewSearchDropdownOpen &&
+    previewSearchQuery.length > 0;
   /** 侧栏收拢读片库里的最新评分，不读打开预览时的快照。 */
   const previewSidebarMovie = useMemo(() => {
     if (!isPosterPreviewOpen || !posterPreviewMovie) return null;
     return movies.find((movie) => movie.id === posterPreviewMovie.id) ?? posterPreviewMovie;
   }, [isPosterPreviewOpen, movies, posterPreviewMovie]);
   const isPreviewSidebarCollapsed = previewSidebarMovie != null;
+  const sidebarTrailerMovie = previewSidebarMovie ?? sidebarTrailerHoldMovie;
+  useEffect(() => {
+    if (previewSidebarMovie) {
+      setSidebarTrailerHoldMovie(previewSidebarMovie);
+      return;
+    }
+    if (!sidebarTrailerHoldMovie) return;
+    const holdMs = prefersSidebarFilterReducedMotion ? 0 : SIDEBAR_FILTER_SECTION_REVEAL_MS;
+    const timerId = window.setTimeout(() => setSidebarTrailerHoldMovie(null), holdMs);
+    return () => window.clearTimeout(timerId);
+  }, [previewSidebarMovie, prefersSidebarFilterReducedMotion, sidebarTrailerHoldMovie]);
+  useEffect(() => {
+    if (!isPreviewSearchDisabled) return;
+    setPreviewSearchDropdownOpen(false);
+  }, [isPreviewSearchDisabled]);
+  useEffect(() => {
+    if (!isPosterPreviewOpen) {
+      setPreviewSearchQuery('');
+      setPreviewSearchDropdownOpen(false);
+      setPreviewSearchHighlight(0);
+    }
+  }, [isPosterPreviewOpen]);
+  useEffect(() => {
+    setPreviewSearchHighlight(0);
+  }, [previewSearchQuery]);
+  useEffect(() => {
+    if (!showPreviewSearchDropdown) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const root = previewSearchRootRef.current;
+      if (root && event.target instanceof Node && root.contains(event.target)) return;
+      setPreviewSearchDropdownOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    return () => window.removeEventListener('pointerdown', onPointerDown);
+  }, [showPreviewSearchDropdown]);
+  /**
+   * Preview 搜索点选：同片只收起并清空；换片则原地切换 Preview，不重播进入动画。
+   *
+   * @param movie 结果中的影片
+   */
+  const jumpPreviewSearchToMovie = (movie: Movie) => {
+    setPreviewSearchQuery('');
+    setPreviewSearchDropdownOpen(false);
+    setPreviewSearchHighlight(0);
+    if (!posterPreviewMovie || posterPreviewMovie.id === movie.id) return;
+    setPosterPreviewMovie(movie);
+    setPreviewPosterLiveSrc('');
+    setPreviewPan({ x: 0, y: 0 });
+    setIsPreviewDragging(false);
+    if (movieLibraryItemElsRef.current.has(movie.id)) {
+      setPendingScrollMovieId(movie.id);
+    }
+    const supabase = supabaseRef.current;
+    if (supabase && !detailsRequestedRef.current.has(movie.id)) {
+      detailsRequestedRef.current.add(movie.id);
+      void loadPublicMovieDetails(supabase, movie.id)
+        .then((details) => {
+          if (!details) return;
+          setMovies((prev) => prev.map((item) => (item.id === movie.id ? { ...item, ...details } : item)));
+          setPosterPreviewMovie((prev) => (prev?.id === movie.id ? { ...prev, ...details } : prev));
+          setSelectedMovie((prev) => (prev?.id === movie.id ? { ...prev, ...details } : prev));
+        })
+        .catch((err) => {
+          detailsRequestedRef.current.delete(movie.id);
+          console.warn('movie details failed:', err);
+        });
+    }
+  };
   const sidebarFlipNodesRef = useRef(new Map<string, HTMLDivElement>());
   const sidebarFlipTopsRef = useRef(new Map<string, number>());
   const setGenreFlipNode = useCallback((node: HTMLDivElement | null) => {
@@ -6310,7 +6422,10 @@ export default function App() {
         
         {/* Sidebar Header / Search (Axis B) */}
         <div className="h-12 flex items-center pl-[9px] pr-4 min-w-[223px] flex-shrink-0">
-          <div className={`relative group w-full ${isPreviewLibraryChromeDimmed ? 'pointer-events-none' : ''}`}>
+          <div
+            ref={previewSearchRootRef}
+            className={`relative group w-full ${isSidebarSearchInactive ? 'pointer-events-none' : ''}`}
+          >
             {/* 16×16 素材缩放到 14×14，与原先 lucide Search size={14} 一致。 */}
             <img draggable={false}
               src="/icons/search.svg"
@@ -6318,7 +6433,7 @@ export default function App() {
               width={14}
               height={14}
               className={`pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 ${
-                isPreviewLibraryChromeDimmed ? 'opacity-15' : 'opacity-40'
+                isSidebarSearchInactive ? 'opacity-15' : 'opacity-40'
               }`}
               aria-hidden
             />
@@ -6326,26 +6441,97 @@ export default function App() {
               ref={searchInputRef}
               type="text" 
               placeholder="Search FilmBase"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              value={sidebarSearchValue}
+              disabled={isPreviewSearchDisabled}
+              onChange={(e) => {
+                const next = e.target.value;
+                if (isPosterPreviewOpen) {
+                  setPreviewSearchQuery(next);
+                  setPreviewSearchDropdownOpen(next.length > 0);
+                  return;
+                }
+                setSearchQuery(next);
+              }}
+              onKeyDown={(e) => {
+                if (!isPosterPreviewOpen || isPreviewSearchDisabled) return;
+                if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                  if (!showPreviewSearchDropdown) return;
+                  e.preventDefault();
+                  setPreviewSearchHighlight((current) => {
+                    const next = nextPreviewSearchHighlightIndex(
+                      current,
+                      e.key === 'ArrowDown' ? 1 : -1,
+                      previewSearchResults.length,
+                    );
+                    return next < 0 ? 0 : next;
+                  });
+                  return;
+                }
+                if (e.key === 'Enter') {
+                  if (!showPreviewSearchDropdown) return;
+                  e.preventDefault();
+                  const picked = previewSearchResults[previewSearchHighlight] ?? previewSearchResults[0];
+                  if (picked) jumpPreviewSearchToMovie(picked);
+                  return;
+                }
+                if (e.key === 'Escape' && previewSearchDropdownOpen) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setPreviewSearchDropdownOpen(false);
+                }
+              }}
               className={`w-full h-[36px] bg-black/30 border-2 border-transparent rounded-[18px] py-0 pl-8 pr-8 text-[13px] font-normal transition-all text-white shadow-inner focus:border-[#E99896] focus:ring-0 focus:outline-none ${
 
-                isPreviewLibraryChromeDimmed ? 'placeholder:text-white/10' : 'placeholder:text-white/20'
+                isSidebarSearchInactive ? 'placeholder:text-white/10' : 'placeholder:text-white/20'
 
               }`}
             />
-            {searchQuery && (
+            {sidebarSearchValue && (
               <ClearSearchButton
                 iconSize={14}
                 className={`absolute right-2.5 top-1/2 -translate-y-1/2 flex h-3.5 w-3.5 items-center justify-center rounded-full ${
-                  isPreviewLibraryChromeDimmed ? 'opacity-[0.2]' : ''
+                  isSidebarSearchInactive ? 'opacity-[0.2]' : ''
                 }`}
                 onClear={() => {
-                  setSearchQuery('');
+                  if (isPosterPreviewOpen) {
+                    setPreviewSearchQuery('');
+                    setPreviewSearchDropdownOpen(false);
+                    setPreviewSearchHighlight(0);
+                  } else {
+                    setSearchQuery('');
+                  }
                   searchInputRef.current?.focus();
                 }}
               />
             )}
+            {showPreviewSearchDropdown ? (
+              <div
+                role="listbox"
+                aria-label="Film search results"
+                className="absolute left-0 right-0 top-[calc(100%+6px)] z-40 max-h-[min(320px,calc(100vh-160px))] overflow-y-auto rounded-lg border border-white/10 bg-[#1F1F1F] py-1 shadow-[0_12px_32px_rgba(0,0,0,0.45)]"
+              >
+                {previewSearchResults.length === 0 ? (
+                  <p className="px-3 py-2 text-[12px] text-white/40">No films found</p>
+                ) : (
+                  previewSearchResults.map((movie, index) => (
+                    <button
+                      key={movie.id}
+                      type="button"
+                      role="option"
+                      aria-selected={index === previewSearchHighlight}
+                      onMouseEnter={() => setPreviewSearchHighlight(index)}
+                      onClick={() => jumpPreviewSearchToMovie(movie)}
+                      className={`flex w-full items-baseline justify-between gap-2 px-3 py-1.5 text-left ${
+                        index === previewSearchHighlight ? 'bg-white/10' : 'hover:bg-white/5'
+                      }`}
+                    >
+                      <span className="min-w-0 truncate text-[12px] text-white">{movie.title}</span>
+                      <span className="shrink-0 text-[11px] tabular-nums text-white/40">{movie.year}</span>
+                    </button>
+                  ))
+                )}
+              </div>
+            ) : null}
           </div>
         </div>
         <div
@@ -6739,13 +6925,14 @@ export default function App() {
         </div>
 
         <div className="mt-auto w-full min-w-[223px] flex-shrink-0">
-          {isPreviewSidebarCollapsed && previewSidebarMovie ? (
+          {sidebarTrailerMovie ? (
             <PreviewSidebarTrailerBlock
-              title={previewSidebarMovie.title}
-              cast={previewSidebarMovie.cast ?? []}
+              title={sidebarTrailerMovie.title}
+              cast={sidebarTrailerMovie.cast ?? []}
               playing={isPreviewTrailerPlaying}
               dimmed={isBackgroundInert}
               disabled={
+                !isPreviewSidebarCollapsed ||
                 isPreviewTrailerPlaying ||
                 isPosterPreviewEnterAnimating ||
                 isPosterPreviewSubModeActive ||
@@ -6757,6 +6944,21 @@ export default function App() {
               }}
             />
           ) : null}
+          <AnimatePresence initial={false}>
+          {!isPreviewSidebarCollapsed ? (
+          <motion.div
+            key="sidebar-library-bottom-chrome"
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: 'auto', opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{
+              duration: prefersSidebarFilterReducedMotion
+                ? 0
+                : SIDEBAR_FILTER_SECTION_REVEAL_MS / 1000,
+              ease: SIDEBAR_FILTER_SECTION_REVEAL_EASE,
+            }}
+            className="overflow-hidden"
+          >
 	        <div className="border-t border-white/5 pb-2 pl-1 pr-4 pt-4">
           <button
             type="button"
@@ -6865,6 +7067,9 @@ export default function App() {
             </span>
           </button>
         </div>
+          </motion.div>
+          ) : null}
+          </AnimatePresence>
         </div>
 
       </aside>
