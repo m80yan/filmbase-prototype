@@ -2,7 +2,7 @@
 import React from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { VHS_SLEEVE_CATALOG } from '../lib/vhsSleeveCatalog';
+import { findVhsSleeve } from '../lib/vhsSleeveCatalog';
 import {
   VHS_FLOATING_BOX_HEIGHT_PX,
   VHS_SIDEBAR_BOX_HEIGHT_PX,
@@ -18,7 +18,7 @@ afterEach(() => {
 });
 
 describe('VhsSidebarEntry', () => {
-  const sampleSleeve = VHS_SLEEVE_CATALOG[0];
+  const sampleSleeve = findVhsSleeve('A Clockwork Orange', 1971)!;
 
   it('renders nothing when hidden', () => {
     const { container } = render(

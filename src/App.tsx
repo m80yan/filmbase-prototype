@@ -7231,6 +7231,8 @@ export default function App() {
                       />
                     </span>
                   </button>
+                  {!isVhs3dOpen ? (
+                    <>
                   <button
                     type="button"
                     disabled={
@@ -7239,8 +7241,7 @@ export default function App() {
                       !posterPreviewMovie.title?.trim() ||
                       (isFilmDnaOpen && filmDnaStatus === 'loading') ||
                       isFilmDnaExiting ||
-                      isPreviewTrailerPlaying ||
-                      isVhs3dOpen
+                      isPreviewTrailerPlaying
                     }
                     onPointerDownCapture={(e) => e.stopPropagation()}
                     onClick={(e) => {
@@ -7374,7 +7375,10 @@ export default function App() {
                       )}
                     </span>
                   </button>
+                    </>
+                  ) : null}
                 </div>
+                {!isVhs3dOpen ? (
                 <div className="-ml-[22px] flex min-w-0 items-center gap-3">
                   <button
                     type="button"
@@ -7526,6 +7530,7 @@ export default function App() {
                     />
                   </button>
                 </div>
+                ) : null}
               </>
             ) : (
               <>
@@ -7735,7 +7740,8 @@ export default function App() {
           </div>
 
           <div ref={previewToolbarRightRef} className="relative z-10 flex min-w-[5.5rem] shrink-0 items-center justify-end gap-2">
-              {isPosterPreviewOpen && posterPreviewMovie ? (() => {
+              {isPosterPreviewOpen && posterPreviewMovie ? (
+                isVhs3dOpen ? null : (() => {
                 /**
                  * 仅当底部 action bar 真的可见时，按钮才作为「Close upload panel」toggle；
                  * 否则永远走「打开系统选图对话框」分支，避免 `isScopedPosterUploadOpen` 残留
@@ -7748,7 +7754,7 @@ export default function App() {
                 <>
                 <button
                   type="button"
-                  disabled={isPosterPreviewChromeLocked || isPreviewTrailerPlaying || isVhs3dOpen}
+                  disabled={isPosterPreviewChromeLocked || isPreviewTrailerPlaying}
                   /**
                    * 父级 toolbar 在 capture 阶段挂了 `onShellPointerDownCloseScopedOverlays`，
                    * 会在 trailer / blur 抖动场景下重渲该按钮所在子树，导致首次 click 丢失。
@@ -7819,7 +7825,8 @@ export default function App() {
                 </button>
                 </>
                 );
-              })() : (
+              })()
+              ) : (
                 <>
                   <button
                     type="button"
@@ -7915,6 +7922,7 @@ export default function App() {
           </div>
 
           {isPosterPreviewOpen &&
+          !isVhs3dOpen &&
           previewNaturalSize &&
           previewNaturalSize.w > 0 &&
           previewNaturalSize.h > 0 &&
