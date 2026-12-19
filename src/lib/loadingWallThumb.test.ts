@@ -9,13 +9,13 @@ import {
 describe('thumbPathForCanonical', () => {
   it('puts sourceVersion in the shared thumb filename', () => {
     expect(thumbPathForCanonical('tt6723592', '03017c9b924618b1')).toBe(
-      'shared/tt6723592/poster-thumb-228x342-03017c9b924618b1.webp',
+      'shared/tt6723592/poster-thumb-456x684-03017c9b924618b1.webp',
     );
   });
 
   it('keeps uid-owned canonicals on the shared thumb path', () => {
     expect(thumbPathForCanonical('tt0137523', 'aaaaaaaaaaaaaaaa')).toBe(
-      'shared/tt0137523/poster-thumb-228x342-aaaaaaaaaaaaaaaa.webp',
+      'shared/tt0137523/poster-thumb-456x684-aaaaaaaaaaaaaaaa.webp',
     );
   });
 });
@@ -28,17 +28,17 @@ describe('parseLoadingWallManifest', () => {
         {
           id: 'tt6723592',
           canonicalPath: 'shared/tt6723592/poster.jpg',
-          thumbPath: 'shared/tt6723592/poster-thumb-228x342-03017c9b924618b1.webp',
+          thumbPath: 'shared/tt6723592/poster-thumb-456x684-03017c9b924618b1.webp',
           sourceHash: '03017c9b924618b1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
           sourceVersion: '03017c9b924618b1',
-          thumbWidth: 228,
-          thumbHeight: 342,
+          thumbWidth: 456,
+          thumbHeight: 684,
           thumbBytes: 13668,
         },
         {
           id: 'bad',
           canonicalPath: 'shared/bad/poster.jpg',
-          thumbPath: 'shared/bad/poster-thumb-228x342.webp',
+          thumbPath: 'shared/bad/poster-thumb-456x684.webp',
           sourceHash: 'abc',
           sourceVersion: 'abc',
         },

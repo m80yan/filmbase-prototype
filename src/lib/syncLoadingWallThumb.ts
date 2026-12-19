@@ -25,7 +25,7 @@ async function sha256Hex(bytes: ArrayBuffer): Promise<string> {
 }
 
 /**
- * 把 canonical 图画成 228×342 WebP 派生图。
+ * 把 canonical 图画成 456×684 WebP 派生图。
  *
  * @param blob canonical 海报
  */
