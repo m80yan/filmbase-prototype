@@ -1928,8 +1928,6 @@ export default function App() {
   const [previewSearchDropdownOpen, setPreviewSearchDropdownOpen] = useState(false);
   const [previewSearchHighlight, setPreviewSearchHighlight] = useState(0);
   const previewSearchRootRef = useRef<HTMLDivElement>(null);
-  /** Preview 退出变形期间暂留 Trailer 黑区，让它随底部两行回来一起上移。 */
-  const [sidebarTrailerHoldMovie, setSidebarTrailerHoldMovie] = useState<Movie | null>(null);
   const [selectedGenres, setSelectedGenres] = useState<string[]>([]);
   const [selectedYears, setSelectedYears] = useState<string[]>([]);
   const [selectedRatings, setSelectedRatings] = useState<number[]>([]);
@@ -5624,17 +5622,6 @@ export default function App() {
     return movies.find((movie) => movie.id === posterPreviewMovie.id) ?? posterPreviewMovie;
   }, [isPosterPreviewOpen, movies, posterPreviewMovie]);
   const isPreviewSidebarCollapsed = previewSidebarMovie != null;
-  const sidebarTrailerMovie = previewSidebarMovie ?? sidebarTrailerHoldMovie;
-  useEffect(() => {
-    if (previewSidebarMovie) {
-      setSidebarTrailerHoldMovie(previewSidebarMovie);
-      return;
-    }
-    if (!sidebarTrailerHoldMovie) return;
-    const holdMs = prefersSidebarFilterReducedMotion ? 0 : SIDEBAR_FILTER_SECTION_REVEAL_MS;
-    const timerId = window.setTimeout(() => setSidebarTrailerHoldMovie(null), holdMs);
-    return () => window.clearTimeout(timerId);
-  }, [previewSidebarMovie, prefersSidebarFilterReducedMotion, sidebarTrailerHoldMovie]);
   useEffect(() => {
     if (!isPreviewSearchDisabled) return;
     setPreviewSearchDropdownOpen(false);
@@ -6924,26 +6911,7 @@ export default function App() {
           </nav>
         </div>
 
-        <div className="mt-auto w-full min-w-[223px] flex-shrink-0">
-          {sidebarTrailerMovie ? (
-            <PreviewSidebarTrailerBlock
-              title={sidebarTrailerMovie.title}
-              cast={sidebarTrailerMovie.cast ?? []}
-              playing={isPreviewTrailerPlaying}
-              dimmed={isBackgroundInert}
-              disabled={
-                !isPreviewSidebarCollapsed ||
-                isPreviewTrailerPlaying ||
-                isPosterPreviewEnterAnimating ||
-                isPosterPreviewSubModeActive ||
-                isAwaitingPosterApplyConfirm ||
-                isBackgroundInert
-              }
-              onPlay={() => {
-                setIsPreviewTrailerPlaying(true);
-              }}
-            />
-          ) : null}
+        <div className="mt-auto w-full min-w-[223px] flex-shrink-0 overflow-hidden">
           <AnimatePresence initial={false}>
           {!isPreviewSidebarCollapsed ? (
           <motion.div
@@ -7067,6 +7035,53 @@ export default function App() {
             </span>
           </button>
         </div>
+          </motion.div>
+          ) : null}
+          </AnimatePresence>
+          <AnimatePresence initial={false}>
+          {previewSidebarMovie ? (
+          <motion.div
+            key="sidebar-preview-trailer"
+            initial={{ height: 0 }}
+            animate={{ height: 'auto' }}
+            exit={{ height: 0 }}
+            transition={{
+              duration: prefersSidebarFilterReducedMotion
+                ? 0
+                : SIDEBAR_FILTER_SECTION_REVEAL_MS / 1000,
+              ease: SIDEBAR_FILTER_SECTION_REVEAL_EASE,
+            }}
+            className="overflow-hidden"
+          >
+            <motion.div
+              initial={{ y: '100%' }}
+              animate={{ y: 0 }}
+              exit={{ y: '100%' }}
+              transition={{
+                duration: prefersSidebarFilterReducedMotion
+                  ? 0
+                  : SIDEBAR_FILTER_SECTION_REVEAL_MS / 1000,
+                ease: SIDEBAR_FILTER_SECTION_REVEAL_EASE,
+              }}
+            >
+            <PreviewSidebarTrailerBlock
+              title={previewSidebarMovie.title}
+              cast={previewSidebarMovie.cast ?? []}
+              playing={isPreviewTrailerPlaying}
+              dimmed={isBackgroundInert}
+              disabled={
+                !isPreviewSidebarCollapsed ||
+                isPreviewTrailerPlaying ||
+                isPosterPreviewEnterAnimating ||
+                isPosterPreviewSubModeActive ||
+                isAwaitingPosterApplyConfirm ||
+                isBackgroundInert
+              }
+              onPlay={() => {
+                setIsPreviewTrailerPlaying(true);
+              }}
+            />
+            </motion.div>
           </motion.div>
           ) : null}
           </AnimatePresence>
