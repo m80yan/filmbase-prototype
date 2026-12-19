@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { signPosterStoragePaths } from './filmbaseSupabase';
 import type { LibraryLoadingWallPoster } from './libraryLoadingWallPosters';
+import { ensureAnonymousSession, getSupabaseClient } from './supabaseClient';
 import {
   LOADING_WALL_MANIFEST_PATH,
   LOADING_WALL_POSTERS_BUCKET,
@@ -9,6 +10,25 @@ import {
   type LoadingWallManifest,
   type LoadingWallManifestItem,
 } from './loadingWallThumb';
+
+let manifestPoolPromise: Promise<LoadingWallManifestItem[]> | null = null;
+
+/**
+ * 应用启动最早时机预取 manifest 随机池。与片库查询并行，不签名、不拉 thumb 文件。
+ */
+export function prefetchLoadingWallManifestPool(): Promise<LoadingWallManifestItem[]> {
+  if (!manifestPoolPromise) {
+    manifestPoolPromise = (async () => {
+      const supabase = getSupabaseClient();
+      await ensureAnonymousSession(supabase);
+      return loadLoadingWallManifestPool(supabase);
+    })().catch((error) => {
+      manifestPoolPromise = null;
+      throw error;
+    });
+  }
+  return manifestPoolPromise;
+}
 
 /**
  * 下载 loading wall manifest。失败时抛错，由调用方回退 posterUrl 建墙。

@@ -14,7 +14,7 @@ import { flushSync } from 'react-dom';
 import Confetti from 'react-confetti';
 import { MOCK_MOVIES } from './constants';
 import { Movie, MovieCastDetail } from './types';
-import { getSupabaseClient, signInAnonymously } from './lib/supabaseClient';
+import { ensureAnonymousSession, getSupabaseClient, signInAnonymously } from './lib/supabaseClient';
 import { invokeGenerateFilmDna } from './lib/generateFilmDna';
 import { loadFilmDnaGraph, saveFilmDnaGraph } from './lib/filmDnaGraphStore';
 import { hydrateFilmDnaTreePosters, normalizeFilmTitleKey } from './lib/filmDnaPosterHydration';
@@ -50,7 +50,7 @@ import {
   selectLoadingWallPosters,
 } from './lib/libraryLoadingWallPosters';
 import {
-  loadLoadingWallManifestPool,
+  prefetchLoadingWallManifestPool,
   signLoadingWallThumbPosters,
 } from './lib/loadingWallManifestClient';
 import {
@@ -2859,13 +2859,13 @@ export default function App() {
       const supabase = getSupabaseClient();
       supabaseRef.current = supabase;
 
-      const uid = await signInAnonymously(supabase);
+      const uid = await ensureAnonymousSession(supabase);
       supabaseUidRef.current = uid;
       posterAuthReadyRef.current = true;
       setPosterSignEpoch((epoch) => epoch + 1);
       flushPosterSignsRef.current();
 
-      void loadLoadingWallManifestPool(supabase)
+      void prefetchLoadingWallManifestPool()
         .then((pool) => {
           setLoadingWallManifestFailed(false);
           setLoadingWallManifestPool(pool);

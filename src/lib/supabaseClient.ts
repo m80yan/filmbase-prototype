@@ -81,10 +81,32 @@ export async function signInAnonymously(supabase: SupabaseClient): Promise<strin
     // 统一走后续匿名登录与等待机制。
   }
 
-  const { error } = await supabase.auth.signInAnonymously();
+  const { data, error } = await supabase.auth.signInAnonymously();
   if (error) throw error;
+
+  // signup 返回时 session 通常已可用；先读本地 session，避免再等一轮 getUser。
+  if (data.session?.user?.id) return data.session.user.id;
+  const { data: sessionData } = await supabase.auth.getSession();
+  if (sessionData.session?.user?.id) return sessionData.session.user.id;
 
   // 等待 session 写入完成，确保后续任何表/Storage 请求都能拿到 auth.uid()
   return waitForAuthUid(supabase, 10_000);
+}
+
+let anonymousSessionPromise: Promise<string> | null = null;
+
+/**
+ * 全应用共用同一次匿名登录，避免启动预取与片库引导各登一次。
+ *
+ * @param supabase 已创建的客户端
+ */
+export function ensureAnonymousSession(supabase: SupabaseClient): Promise<string> {
+  if (!anonymousSessionPromise) {
+    anonymousSessionPromise = signInAnonymously(supabase).catch((error) => {
+      anonymousSessionPromise = null;
+      throw error;
+    });
+  }
+  return anonymousSessionPromise;
 }
 

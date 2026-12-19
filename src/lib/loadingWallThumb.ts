@@ -1,6 +1,6 @@
 /** Loading wall 派生缩略图尺寸，与批处理脚本一致。 */
-export const LOADING_WALL_THUMB_WIDTH = 456;
-export const LOADING_WALL_THUMB_HEIGHT = 684;
+export const LOADING_WALL_THUMB_WIDTH = 384;
+export const LOADING_WALL_THUMB_HEIGHT = 576;
 export const LOADING_WALL_THUMB_QUALITY = 0.78;
 export const LOADING_WALL_MANIFEST_PATH = 'shared/loading-wall-manifest.json';
 export const LOADING_WALL_POSTERS_BUCKET = 'filmbase-posters';
