@@ -49,6 +49,8 @@ import {
   loadingWallPostersShuffleKey,
   selectLoadingWallPosters,
 } from './lib/libraryLoadingWallPosters';
+import { loadLoadingWallThumbPosters } from './lib/loadingWallManifestClient';
+import { syncLoadingWallThumbForMovie } from './lib/syncLoadingWallThumb';
 import { SidebarSectionLabelShimmer } from './components/SidebarSectionLabelShimmer';
 import { FlipboardCounter } from './components/FlipboardCounter';
 import { LibraryGridGeometryProbe } from './components/LibraryGridGeometryProbe';
@@ -2236,6 +2238,8 @@ export default function App() {
   const [libraryGridTrackMarginLeftPx, setLibraryGridTrackMarginLeftPx] = useState(0);
   const [loadingWallPosters, setLoadingWallPosters] = useState<LibraryLoadingWallPoster[]>([]);
   const loadingWallShuffleKeyRef = useRef<string | null>(null);
+  const [loadingWallManifestPosters, setLoadingWallManifestPosters] = useState<LibraryLoadingWallPoster[] | null>(null);
+  const [loadingWallManifestFailed, setLoadingWallManifestFailed] = useState(false);
   /** 本次 loading 冻住的 All Films 计数；片库到达前的 seed / 缓存数。 */
   const loadingSidebarAllFilmsCountRef = useRef<SidebarAllFilmsCountState | null>(null);
   const holdStartupReveal = false;
@@ -2849,6 +2853,17 @@ export default function App() {
       posterAuthReadyRef.current = true;
       setPosterSignEpoch((epoch) => epoch + 1);
       flushPosterSignsRef.current();
+
+      void loadLoadingWallThumbPosters(supabase)
+        .then((posters) => {
+          setLoadingWallManifestFailed(false);
+          setLoadingWallManifestPosters(posters);
+        })
+        .catch((error) => {
+          console.warn('Loading wall manifest unavailable; falling back to posterUrl.', error);
+          setLoadingWallManifestPosters(null);
+          setLoadingWallManifestFailed(true);
+        });
 
       /**
        * 先完成按 uid 幂等的历史迁移，再读公共片单和订阅。
@@ -4534,6 +4549,12 @@ export default function App() {
           posterUrl: null,
         });
 
+        try {
+          await syncLoadingWallThumbForMovie(supabase, updatedMovie, pendingPosterFile);
+        } catch (thumbError) {
+          console.warn('Loading wall thumbnail sync failed after poster upload:', thumbError);
+        }
+
         setMovies((prev) =>
           prev.map((movie) => (movie.id === targetMovie.id ? updatedMovie : movie)),
         );
@@ -4573,6 +4594,11 @@ export default function App() {
       setIsPosterSyncing(true);
       try {
         const updatedMovie = await syncPublicMoviePosterFromStorage(supabase, selectedMovie);
+        try {
+          await syncLoadingWallThumbForMovie(supabase, updatedMovie);
+        } catch (thumbError) {
+          console.warn('Loading wall thumbnail sync failed after storage poster sync:', thumbError);
+        }
         setMovies((prev) => prev.map((m) => (m.id === updatedMovie.id ? updatedMovie : m)));
         setSelectedMovie(updatedMovie);
         setPendingPosterUrl(null);
@@ -5283,11 +5309,18 @@ export default function App() {
       setLoadingWallPosters([]);
       return;
     }
-    const posters = selectLoadingWallPosters(loadingWallShuffleKeyRef.current != null, movies);
+    if (loadingWallShuffleKeyRef.current != null) return;
+    if (loadingWallManifestPosters && loadingWallManifestPosters.length > 0) {
+      loadingWallShuffleKeyRef.current = `manifest:${loadingWallManifestPosters.map((poster) => poster.id).join('|')}`;
+      setLoadingWallPosters(loadingWallManifestPosters);
+      return;
+    }
+    if (!loadingWallManifestFailed) return;
+    const posters = selectLoadingWallPosters(false, movies);
     if (!posters) return;
     loadingWallShuffleKeyRef.current = loadingWallPostersShuffleKey(movies);
     setLoadingWallPosters(posters);
-  }, [isMoviesHydrated, movies]);
+  }, [isMoviesHydrated, movies, loadingWallManifestPosters, loadingWallManifestFailed]);
 
   const posterPreviewLayout = useMemo(() => {
     if (!isPosterPreviewOpen || !previewNaturalSize) return null;

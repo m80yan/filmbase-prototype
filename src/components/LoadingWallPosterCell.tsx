@@ -24,6 +24,11 @@ export function LoadingWallPosterCell({
 }: LoadingWallPosterCellProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const [isInView, setIsInView] = useState(true);
+  const [imageFailed, setImageFailed] = useState(false);
+
+  useEffect(() => {
+    setImageFailed(false);
+  }, [src]);
 
   useEffect(() => {
     const root = rootRef.current;
@@ -41,7 +46,8 @@ export function LoadingWallPosterCell({
     return () => io.disconnect();
   }, [glowEnabled]);
 
-  const showGlowLayer = glowEnabled && isInView;
+  const showGlowLayer = glowEnabled && isInView && !imageFailed && Boolean(src);
+  const showImage = Boolean(src) && !imageFailed;
 
   return (
     <div
@@ -63,18 +69,23 @@ export function LoadingWallPosterCell({
             decoding="async"
           />
         ) : null}
-        <div className="loading-wall-poster__front-wrap shadow-2xl">
-          <img
-            draggable={false}
-            src={src}
-            alt=""
-            width={width}
-            height={height}
-            className="loading-wall-poster__front h-full w-full object-cover"
-            decoding="async"
-            loading={loading}
-            onLoad={onImageLoad}
-          />
+        <div className="loading-wall-poster__front-wrap shadow-2xl bg-[#1F1F1F]">
+          {showImage ? (
+            <img
+              draggable={false}
+              src={src}
+              alt=""
+              width={width}
+              height={height}
+              className="loading-wall-poster__front h-full w-full object-cover"
+              decoding="async"
+              loading={loading}
+              onLoad={onImageLoad}
+              onError={() => {
+                setImageFailed(true);
+              }}
+            />
+          ) : null}
         </div>
       </div>
     </div>

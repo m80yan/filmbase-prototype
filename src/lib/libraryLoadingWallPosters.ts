@@ -1,5 +1,5 @@
 import type { Movie } from '../types';
-import { shuffleLoadingPosters } from '../components/LibraryLoadingShowcase';
+import { shuffleLoadingWallItems } from './loadingWallThumb';
 
 /** 加载墙单张海报（与 Grid `posterUrl` 同源）。 */
 export type LibraryLoadingWallPoster = {
@@ -20,7 +20,7 @@ export function buildLoadingWallPostersFromMovies(movies: readonly Movie[]): Lib
     candidates.push({ id: movie.id, image });
   }
   if (candidates.length === 0) return [];
-  return shuffleLoadingPosters(candidates);
+  return shuffleLoadingWallItems(candidates);
 }
 
 /**
