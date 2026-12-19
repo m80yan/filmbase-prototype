@@ -18,7 +18,10 @@ import { ensureAnonymousSession, getSupabaseClient, signInAnonymously } from './
 import { invokeGenerateFilmDna } from './lib/generateFilmDna';
 import { loadFilmDnaGraph, saveFilmDnaGraph } from './lib/filmDnaGraphStore';
 import { hydrateFilmDnaTreePosters, normalizeFilmTitleKey } from './lib/filmDnaPosterHydration';
+import { VhsSidebarEntry } from './components/VhsSidebarEntry';
+import { findVhsSleeve, vhsPreviewHeaderLabel } from './lib/vhsSleeveCatalog';
 const FilmDnaPanel = lazy(() => import('./components/FilmDnaOverlay'));
+const VhsBoxViewer = lazy(() => import('./components/VhsBoxViewer'));
 import type { FilmDnaNode, FilmDnaTree } from './types/filmDna';
 import {
   deletePublicMovie,
@@ -1983,6 +1986,8 @@ export default function App() {
    * Preview 表面内的 trailer 播放。不另开 trailer overlay，避免两个模态叠在一起。
    */
   const [isPreviewTrailerPlaying, setIsPreviewTrailerPlaying] = useState(false);
+  /** Preview 内 VHS 3D 舞台。Esc / Back 先退回大图，不直接关 Preview。 */
+  const [isVhs3dOpen, setIsVhs3dOpen] = useState(false);
   /** 海报预览 Info Mode：叠层展示剧情/职员等，关闭预览时复位。 */
   const [isInfoMode, setIsInfoMode] = useState(false);
   /** Info Mode 内 Film DNA 全屏叠层（无缓存；每次点击重新请求 Edge Function）。 */
@@ -3343,6 +3348,7 @@ export default function App() {
     setPreviewSearchDropdownOpen(false);
     setPreviewSearchHighlight(0);
     setIsPreviewTrailerPlaying(false);
+    setIsVhs3dOpen(false);
     setIsInfoMode(false);
     setPreviewNaturalSize(null);
     setPreviewSliderPercent(100);
@@ -3522,6 +3528,17 @@ export default function App() {
         setPreviewSearchDropdownOpen(false);
         return;
       }
+      if (isVhs3dOpen && isPreviewTrailerPlaying) {
+        e.preventDefault();
+        setIsPreviewTrailerPlaying(false);
+        if (!isEditTrailerModalOpen) setSelectedMovie(null);
+        return;
+      }
+      if (isVhs3dOpen) {
+        e.preventDefault();
+        setIsVhs3dOpen(false);
+        return;
+      }
       if (isFilmDnaOpen) {
         e.preventDefault();
         exitFilmDnaMode();
@@ -3553,6 +3570,9 @@ export default function App() {
     pendingPosterUrl,
     isPosterApplying,
     previewSearchDropdownOpen,
+    isVhs3dOpen,
+    isPreviewTrailerPlaying,
+    isEditTrailerModalOpen,
     exitFilmDnaMode,
     closePosterPreview,
   ]);
@@ -3621,7 +3641,7 @@ export default function App() {
       if (e.repeat) return;
       if (e.key !== 'z' && e.key !== 'Z') return;
       if (isPosterPreviewEnterAnimating) return;
-      if (isInfoMode || isFilmDnaOpen) return;
+      if (isInfoMode || isFilmDnaOpen || isVhs3dOpen) return;
       const ae = document.activeElement;
       if (
         ae instanceof HTMLInputElement ||
@@ -3660,7 +3680,7 @@ export default function App() {
       window.removeEventListener('keydown', onKeyDown);
       previewPointerOverImgRef.current = false;
     };
-  }, [isPosterPreviewOpen, isPosterPreviewEnterAnimating, isInfoMode, isFilmDnaOpen]);
+  }, [isPosterPreviewOpen, isPosterPreviewEnterAnimating, isInfoMode, isFilmDnaOpen, isVhs3dOpen]);
 
   /** 主区内预告片 overlay 打开时 ESC 关闭（Edit Trailer URL 弹窗占用 ESC 时跳过）。 */
   useEffect(() => {
@@ -5574,7 +5594,8 @@ export default function App() {
     isPosterPreviewEnterAnimating ||
     isPreviewZoomSliderDisabled ||
     isPosterPreviewSubModeActive ||
-    (isPosterPreviewOpen && isPreviewTrailerPlaying);
+    (isPosterPreviewOpen && isPreviewTrailerPlaying) ||
+    isVhs3dOpen;
 
   /** 主内容区内全屏浮层：海报预览或预告片（与侧栏/顶栏分离）。 */
   const isTrailerOverlayInMain = Boolean(selectedMovie && modalMode === 'trailer');
@@ -5599,7 +5620,7 @@ export default function App() {
    * 现行基线没有独立的 VHS 3D 表面；若日后该模式走 inert / 播放锁，搜索会一起关掉。
    */
   const isPreviewSearchDisabled =
-    isPosterPreviewOpen && (isBackgroundInert || isPreviewTrailerPlaying);
+    isPosterPreviewOpen && (isBackgroundInert || isPreviewTrailerPlaying || isVhs3dOpen);
   const isSidebarSearchInactive = isPosterPreviewOpen
     ? isPreviewSearchDisabled
     : isBackgroundInert;
@@ -5622,6 +5643,12 @@ export default function App() {
     return movies.find((movie) => movie.id === posterPreviewMovie.id) ?? posterPreviewMovie;
   }, [isPosterPreviewOpen, movies, posterPreviewMovie]);
   const isPreviewSidebarCollapsed = previewSidebarMovie != null;
+  const previewVhsSleeve = previewSidebarMovie
+    ? findVhsSleeve(previewSidebarMovie.title, previewSidebarMovie.year)
+    : null;
+  useEffect(() => {
+    if (isVhs3dOpen && !previewVhsSleeve) setIsVhs3dOpen(false);
+  }, [isVhs3dOpen, previewVhsSleeve]);
   useEffect(() => {
     if (!isPreviewSearchDisabled) return;
     setPreviewSearchDropdownOpen(false);
@@ -6911,6 +6938,14 @@ export default function App() {
           </nav>
         </div>
 
+        {previewVhsSleeve ? (
+          <VhsSidebarEntry
+            sleeve={previewVhsSleeve}
+            hidden={isVhs3dOpen}
+            onOpen={() => setIsVhs3dOpen(true)}
+          />
+        ) : null}
+
         <div className="mt-auto w-full min-w-[223px] flex-shrink-0 overflow-hidden">
           <AnimatePresence initial={false}>
           {!isPreviewSidebarCollapsed ? (
@@ -7067,7 +7102,7 @@ export default function App() {
             <PreviewSidebarTrailerBlock
               title={previewSidebarMovie.title}
               cast={previewSidebarMovie.cast ?? []}
-              playing={isPreviewTrailerPlaying}
+              playing={isPreviewTrailerPlaying || isVhs3dOpen}
               dimmed={isBackgroundInert}
               disabled={
                 !isPreviewSidebarCollapsed ||
@@ -7109,7 +7144,9 @@ export default function App() {
           <header className="relative flex h-[42px] shrink-0 items-center justify-center overflow-visible px-8 text-center">
             {isPosterPreviewOpen && posterPreviewMovie ? (
               <h1 className="filmbase-preview-title m-0 max-w-full truncate">
-                {posterPreviewMovie.title}
+                {isVhs3dOpen
+                  ? vhsPreviewHeaderLabel(posterPreviewMovie.title, posterPreviewMovie.year)
+                  : posterPreviewMovie.title}
               </h1>
             ) : !(isAddModalOpen || isDestructiveConfirmationOpen || isEditTrailerModalOpen || isTrailerOverlayInMain) ? (
               <h1
@@ -7137,7 +7174,13 @@ export default function App() {
                   <button
                     type="button"
                     disabled={isPosterPreviewChromeLocked || isPreviewTrailerPlaying}
-                    onClick={() => closePreviewWithShrink()}
+                    onClick={() => {
+                      if (isVhs3dOpen) {
+                        setIsVhs3dOpen(false);
+                        return;
+                      }
+                      closePreviewWithShrink();
+                    }}
                     className="group/backprev relative p-1.5 rounded-md text-white/80 transition-colors hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-white/80"
                     title={
                       isPosterPreviewChromeLocked
@@ -7174,7 +7217,8 @@ export default function App() {
                       !posterPreviewMovie.title?.trim() ||
                       (isFilmDnaOpen && filmDnaStatus === 'loading') ||
                       isFilmDnaExiting ||
-                      isPreviewTrailerPlaying
+                      isPreviewTrailerPlaying ||
+                      isVhs3dOpen
                     }
                     onPointerDownCapture={(e) => e.stopPropagation()}
                     onClick={(e) => {
@@ -7193,7 +7237,8 @@ export default function App() {
                       !posterPreviewMovie.title?.trim() ||
                       (isFilmDnaOpen && filmDnaStatus === 'loading') ||
                       isFilmDnaExiting ||
-                      isPreviewTrailerPlaying
+                      isPreviewTrailerPlaying ||
+                      isVhs3dOpen
                         ? 'text-white/25'
                         : isFilmDnaOpen
                           ? 'bg-[#EA9794] text-black hover:bg-[#E08A87]'
@@ -7206,7 +7251,8 @@ export default function App() {
                       !posterPreviewMovie.title?.trim() ||
                       (isFilmDnaOpen && filmDnaStatus === 'loading') ||
                       isFilmDnaExiting ||
-                      isPreviewTrailerPlaying ? (
+                      isPreviewTrailerPlaying ||
+                      isVhs3dOpen ? (
                         <img
                           draggable={false}
                           src="/icons/film-dna.svg"
@@ -7248,7 +7294,8 @@ export default function App() {
                       isPosterPreviewEnterAnimating ||
                       isAwaitingPosterApplyConfirm ||
                       isFilmDnaOpen ||
-                      isPreviewTrailerPlaying
+                      isPreviewTrailerPlaying ||
+                      isVhs3dOpen
                     }
                     onPointerDownCapture={(e) => e.stopPropagation()}
                     onClick={(e) => {
@@ -7263,7 +7310,8 @@ export default function App() {
                       isPosterPreviewEnterAnimating ||
                       isAwaitingPosterApplyConfirm ||
                       isFilmDnaOpen ||
-                      isPreviewTrailerPlaying
+                      isPreviewTrailerPlaying ||
+                      isVhs3dOpen
                         ? 'text-white/25'
                         : isInfoMode
                           ? 'bg-[#EA9794] text-black hover:bg-[#E08A87]'
@@ -7271,7 +7319,7 @@ export default function App() {
                     }`}
                   >
                     <span className="relative block h-[20px] w-[20px] shrink-0">
-                      {isPosterPreviewEnterAnimating || isAwaitingPosterApplyConfirm || isFilmDnaOpen || isPreviewTrailerPlaying ? (
+                      {isPosterPreviewEnterAnimating || isAwaitingPosterApplyConfirm || isFilmDnaOpen || isPreviewTrailerPlaying || isVhs3dOpen ? (
                         <img draggable={false}
                           src="/icons/info.svg"
                           alt=""
@@ -7678,7 +7726,7 @@ export default function App() {
                 <>
                 <button
                   type="button"
-                  disabled={isPosterPreviewChromeLocked || isPreviewTrailerPlaying}
+                  disabled={isPosterPreviewChromeLocked || isPreviewTrailerPlaying || isVhs3dOpen}
                   /**
                    * 父级 toolbar 在 capture 阶段挂了 `onShellPointerDownCloseScopedOverlays`，
                    * 会在 trailer / blur 抖动场景下重渲该按钮所在子树，导致首次 click 丢失。
@@ -7712,7 +7760,7 @@ export default function App() {
                 >
                   {/* 禁用态：`upload-poster-disabled.svg` 已含 fill-opacity；按钮不再叠加 disabled:opacity-* */}
                   <span className="relative block h-[20px] w-[20px] shrink-0">
-                    {isPosterPreviewChromeLocked || isPreviewTrailerPlaying ? (
+                    {isPosterPreviewChromeLocked || isPreviewTrailerPlaying || isVhs3dOpen ? (
                       <img draggable={false}
                         src="/icons/upload-poster-disabled.svg"
                         alt=""
@@ -8442,6 +8490,7 @@ export default function App() {
                   if (!isEditTrailerModalOpen) setSelectedMovie(null);
                   return;
                 }
+                if (isVhs3dOpen) return;
                 closePosterPreview();
               }}
               onWheel={(e) => {
@@ -8472,7 +8521,8 @@ export default function App() {
                     window.matchMedia('(prefers-reduced-motion: reduce)').matches;
                   return {
                     ...size,
-                    transform: isPreviewTrailerPlaying ? 'translateX(100vw)' : 'translateX(0px)',
+                    transform:
+                      isPreviewTrailerPlaying || isVhs3dOpen ? 'translateX(100vw)' : 'translateX(0px)',
                     transition: `transform ${reduceMotion ? 0 : POSTER_PREVIEW_ENTER_TRANSITION_MS}ms ${POSTER_PREVIEW_ENTER_EASING}`,
                   };
                 })()}
@@ -8969,6 +9019,28 @@ export default function App() {
                   />
               </div>
             </div>
+            {isVhs3dOpen && previewVhsSleeve ? (
+              <div
+                className={`absolute inset-0 z-[2] flex items-center justify-center ${
+                  isPreviewTrailerPlaying ? 'pointer-events-none' : 'pointer-events-auto'
+                }`}
+                style={(() => {
+                  const reduceMotion =
+                    typeof window !== 'undefined' &&
+                    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+                  return {
+                    transform: isPreviewTrailerPlaying ? 'translateX(100vw)' : 'translateX(0px) scale(1)',
+                    transition: `transform ${reduceMotion ? 0 : POSTER_PREVIEW_ENTER_TRANSITION_MS}ms ${POSTER_PREVIEW_ENTER_EASING}`,
+                  };
+                })()}
+              >
+                <div className="h-[min(78dvh,640px)] w-[min(78dvh,640px)]">
+                  <Suspense fallback={null}>
+                    <VhsBoxViewer sleeve={previewVhsSleeve} mode="stage" autoSpin />
+                  </Suspense>
+                </div>
+              </div>
+            ) : null}
             <AnimatePresence>
               {isPreviewTrailerPlaying && previewSidebarMovie ? (
                 <PreviewSurfaceTrailer

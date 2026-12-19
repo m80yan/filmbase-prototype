@@ -1,4 +1,10 @@
 {
+  "rewrites": [
+    {
+      "source": "/vhs-covers/:path*",
+      "destination": "https://covers.videotapes.io/:path*"
+    }
+  ],
   "headers": [
     {
       "source": "/assets/(.*)",
