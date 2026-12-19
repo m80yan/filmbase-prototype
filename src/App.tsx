@@ -24,7 +24,6 @@ import {
   deletePublicMovie,
   loadPublicMovieDetails,
   loadPublicMovies,
-  signPosterStoragePaths,
   migrateLocalStorageOnce,
   migrateSavedMoviesToPublic,
   subscribeToPublicMovies,
@@ -40,7 +39,8 @@ import {
   readCachedPublicLibrary,
   writeCachedPublicLibrary,
 } from './lib/libraryStartup';
-import { canSignPoster, isSignedStoragePosterUrl, nextSignAttempt, posterFrameMode, POSTER_SIGN_ATTEMPT_LIMIT, resolvePosterDisplayUrl } from './lib/posterFrameState';
+import { isPublicStoragePosterUrl, posterFrameMode, resolvePosterDisplayUrl } from './lib/posterFrameState';
+import { withPublicPosterUrl } from './lib/posterPublicUrl';
 import { PosterFrame } from './components/PosterFrame';
 import { LibraryLoadingWall } from './components/LibraryLoadingWall';
 import type { LibraryLoadingWallPoster } from './lib/libraryLoadingWallPosters';
@@ -51,7 +51,7 @@ import {
 } from './lib/libraryLoadingWallPosters';
 import {
   prefetchLoadingWallManifestPool,
-  signLoadingWallThumbPosters,
+  publicLoadingWallThumbPosters,
 } from './lib/loadingWallManifestClient';
 import {
   countLoadingWallThumbSlots,
@@ -128,13 +128,9 @@ function mergeMovieDetails(previous: Movie, incoming: Movie): Movie {
     posterExternalUrl: incoming.posterExternalUrl?.trim()
       ? incoming.posterExternalUrl
       : previous.posterExternalUrl,
-    posterUrl:
-      isSignedStoragePosterUrl(previous.posterUrl) &&
-      previous.posterStoragePath === incoming.posterStoragePath
-        ? previous.posterUrl
-        : incoming.posterUrl?.trim()
-          ? incoming.posterUrl
-          : previous.posterUrl,
+    posterUrl: incoming.posterUrl?.trim()
+      ? incoming.posterUrl
+      : previous.posterUrl,
   };
 }
 
@@ -1898,7 +1894,9 @@ export default function App() {
     originX: number;
     originY: number;
   } | null>(null);
-  const [movies, setMovies] = useState<Movie[]>(() => readCachedPublicLibrary() ?? seedLibraryMovies());
+  const [movies, setMovies] = useState<Movie[]>(() =>
+    (readCachedPublicLibrary() ?? seedLibraryMovies()).map(withPublicPosterUrl),
+  );
   /** 供 Add Movie 去重等逻辑读取最新 `movies`，避免闭包陈旧。 */
   const moviesRef = useRef<Movie[]>(movies);
   moviesRef.current = movies;
@@ -1918,122 +1916,6 @@ export default function App() {
     pendingFailed: false,
   });
   const detailsRequestedRef = useRef(new Set<string>());
-
-  /**
-   * 视口内海报攒成一批再签名。登录未完成时只排队，不增加失败次数。
-   */
-  const posterAuthReadyRef = useRef(false);
-  const posterSignAttemptsRef = useRef(new Map<string, number>());
-  const posterSignQueueRef = useRef(new Map<string, string>());
-  const posterSignWaitersRef = useRef(new Map<string, Array<(url: string | null) => void>>());
-  const posterSignTimerRef = useRef<number | null>(null);
-  const flushPosterSignsRef = useRef<() => void>(() => {});
-
-  const applySignedPoster = useCallback((movieId: string, storagePath: string, signedUrl: string) => {
-    const joiner = signedUrl.includes('?') ? '&' : '?';
-    const nextUrl = `${signedUrl}${joiner}v=${encodeURIComponent(String(Date.now()))}`;
-    setMovies((prev) =>
-      prev.map((movie) =>
-        movie.id === movieId ? { ...movie, posterUrl: nextUrl, posterStoragePath: storagePath } : movie,
-      ),
-    );
-    setSelectedMovie((prev) =>
-      prev?.id === movieId ? { ...prev, posterUrl: nextUrl, posterStoragePath: storagePath } : prev,
-    );
-    setPosterPreviewMovie((prev) =>
-      prev?.id === movieId ? { ...prev, posterUrl: nextUrl, posterStoragePath: storagePath } : prev,
-    );
-    setPosterSignFailedIds((prev) => {
-      if (!prev.has(movieId)) return prev;
-      const next = new Set(prev);
-      next.delete(movieId);
-      return next;
-    });
-    return nextUrl;
-  }, []);
-
-  const flushPosterSigns = useCallback(() => {
-    if (!posterAuthReadyRef.current) return;
-    const supabase = supabaseRef.current;
-    if (!supabase) return;
-    const batch = [...posterSignQueueRef.current.entries()].filter(([movieId]) =>
-      canSignPoster(posterSignAttemptsRef.current.get(movieId) ?? 0, true),
-    );
-    for (const [movieId] of batch) posterSignQueueRef.current.delete(movieId);
-    if (batch.length === 0) return;
-    for (const [movieId] of batch) {
-      posterSignAttemptsRef.current.set(
-        movieId,
-        nextSignAttempt(posterSignAttemptsRef.current.get(movieId) ?? 0, true, true),
-      );
-    }
-    void signPosterStoragePaths(
-      supabase,
-      batch.map(([, storagePath]) => storagePath),
-    )
-      .then((signed) => {
-        for (const [movieId, storagePath] of batch) {
-          const url = signed.get(storagePath);
-          const waiters = posterSignWaitersRef.current.get(movieId) ?? [];
-          posterSignWaitersRef.current.delete(movieId);
-          if (url) {
-            const nextUrl = applySignedPoster(movieId, storagePath, url);
-            waiters.forEach((resolve) => resolve(nextUrl));
-            continue;
-          }
-          const attempts = posterSignAttemptsRef.current.get(movieId) ?? 0;
-          if (attempts < POSTER_SIGN_ATTEMPT_LIMIT) {
-            posterSignQueueRef.current.set(movieId, storagePath);
-            posterSignWaitersRef.current.set(movieId, waiters);
-            window.setTimeout(() => flushPosterSignsRef.current(), 400 * attempts);
-            continue;
-          }
-          setPosterSignFailedIds((prev) => new Set(prev).add(movieId));
-          waiters.forEach((resolve) => resolve(null));
-        }
-      })
-      .catch(() => {
-        for (const [movieId, storagePath] of batch) {
-          const waiters = posterSignWaitersRef.current.get(movieId) ?? [];
-          posterSignWaitersRef.current.delete(movieId);
-          const attempts = posterSignAttemptsRef.current.get(movieId) ?? 0;
-          if (attempts < POSTER_SIGN_ATTEMPT_LIMIT) {
-            posterSignQueueRef.current.set(movieId, storagePath);
-            posterSignWaitersRef.current.set(movieId, waiters);
-            continue;
-          }
-          setPosterSignFailedIds((prev) => new Set(prev).add(movieId));
-          waiters.forEach((resolve) => resolve(null));
-        }
-        window.setTimeout(() => flushPosterSignsRef.current(), 400);
-      });
-  }, [applySignedPoster]);
-  flushPosterSignsRef.current = flushPosterSigns;
-
-  const refreshPosterSignedUrlOnce = useCallback(
-    (movieId: string, storagePath: string): Promise<string | null> => {
-      const storage = storagePath.trim();
-      if (!storage) return Promise.resolve(null);
-      const attempts = posterSignAttemptsRef.current.get(movieId) ?? 0;
-      if (posterAuthReadyRef.current && !canSignPoster(attempts, true)) {
-        setPosterSignFailedIds((prev) => new Set(prev).add(movieId));
-        return Promise.resolve(null);
-      }
-      return new Promise((resolve) => {
-        const waiters = posterSignWaitersRef.current.get(movieId) ?? [];
-        waiters.push(resolve);
-        posterSignWaitersRef.current.set(movieId, waiters);
-        posterSignQueueRef.current.set(movieId, storage);
-        if (!posterAuthReadyRef.current) return;
-        if (posterSignTimerRef.current !== null) window.clearTimeout(posterSignTimerRef.current);
-        posterSignTimerRef.current = window.setTimeout(() => {
-          posterSignTimerRef.current = null;
-          flushPosterSigns();
-        }, 40);
-      });
-    },
-    [flushPosterSigns],
-  );
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedGenres, setSelectedGenres] = useState<string[]>([]);
@@ -2055,7 +1937,6 @@ export default function App() {
   /** 海报预览 Fit↔最大刻度 滑块：按下/拖动中为 true（禁用时不用 pressed 图）。 */
   const [isPreviewZoomSliderPressed, setIsPreviewZoomSliderPressed] = useState(false);
   const [isMoviesHydrated, setIsMoviesHydrated] = useState(false);
-  const [posterSignEpoch, setPosterSignEpoch] = useState(0);
   const [posterSignFailedIds, setPosterSignFailedIds] = useState<ReadonlySet<string>>(() => new Set());
   const libraryLoadingAudioRef = useRef<HTMLAudioElement | null>(null);
   const startLibraryLoadingSound = useCallback(() => {
@@ -2859,12 +2740,6 @@ export default function App() {
       const supabase = getSupabaseClient();
       supabaseRef.current = supabase;
 
-      const uid = await ensureAnonymousSession(supabase);
-      supabaseUidRef.current = uid;
-      posterAuthReadyRef.current = true;
-      setPosterSignEpoch((epoch) => epoch + 1);
-      flushPosterSignsRef.current();
-
       void prefetchLoadingWallManifestPool()
         .then((pool) => {
           setLoadingWallManifestFailed(false);
@@ -2877,37 +2752,30 @@ export default function App() {
         });
 
       /**
-       * 先完成按 uid 幂等的历史迁移，再读公共片单和订阅。
+       * 片库查询不依赖匿名登录。迁移仍要 uid，放到图片请求之后，不挡加载墙。
        * 加载页固定停 3 秒；迁移或片单先完成也不会提前关掉它。
        */
-      try {
-        await migrateLocalStorageOnce(supabase, uid);
-      } catch (err) {
-        console.warn('localStorage → saved migration failed:', err);
-      }
-      try {
-        await migrateSavedMoviesToPublic(supabase, uid);
-      } catch (err) {
-        console.warn('saved → public migration failed:', err);
-      }
+      const applyPublicMovies = (publicMovies: Movie[]) => {
+        gate.pendingLive = publicMovies;
+        if (publicMovies.length > 0) {
+          const sorted = sortMoviesForInitialDisplay(publicMovies).map(withPublicPosterUrl);
+          writeCachedPublicLibrary(sorted);
+          setMovies(sorted);
+        } else if (gate.revealed) {
+          setLibraryActionError('Could not load shared library; showing local fallback.');
+        }
+        console.info(
+          `[Library] Loaded ${publicMovies.length} movies in ${(
+            performance.now() - libraryLoadStartedAt
+          ).toFixed(0)} ms${publicMovies.length > 0 ? '' : ' (local fallback)'}.`,
+        );
+      };
 
       const publicMovies = await loadPublicMovies(supabase);
-      gate.pendingLive = publicMovies;
       // #region agent log
       fetch('http://127.0.0.1:7913/ingest/e5cd787e-53b7-4053-bd9e-16e1a48d76c8',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'7f6b38'},body:JSON.stringify({sessionId:'7f6b38',hypothesisId:'C',location:'App.tsx:loadPublicMovies',message:'shared library returned',data:{publicCount:publicMovies.length,revealed:gate.revealed,cache:readCachedPublicLibrary()?.length??0},timestamp:Date.now()})}).catch(()=>{});
       // #endregion
-      if (publicMovies.length > 0) {
-        const sorted = sortMoviesForInitialDisplay(publicMovies);
-        writeCachedPublicLibrary(sorted);
-        setMovies(sorted);
-      } else if (gate.revealed) {
-        setLibraryActionError('Could not load shared library; showing local fallback.');
-      }
-      console.info(
-        `[Library] Loaded ${publicMovies.length} movies in ${(
-          performance.now() - libraryLoadStartedAt
-        ).toFixed(0)} ms${publicMovies.length > 0 ? '' : ' (local fallback)'}.`,
-      );
+      applyPublicMovies(publicMovies);
 
       /**
        * 订阅公共表行变更。列表载荷不含详情字段，合并时保留已经打开过的详情。
@@ -2931,6 +2799,28 @@ export default function App() {
           console.warn('Realtime update failed:', err);
         },
       });
+
+      void (async () => {
+        try {
+          const uid = await ensureAnonymousSession(supabase);
+          supabaseUidRef.current = uid;
+          try {
+            await migrateLocalStorageOnce(supabase, uid);
+          } catch (err) {
+            console.warn('localStorage → saved migration failed:', err);
+          }
+          try {
+            const migration = await migrateSavedMoviesToPublic(supabase, uid);
+            if (migration.migrated > 0 || migration.merged > 0) {
+              applyPublicMovies(await loadPublicMovies(supabase));
+            }
+          } catch (err) {
+            console.warn('saved → public migration failed:', err);
+          }
+        } catch (err) {
+          console.error('Anonymous auth failed after library image reads started:', err);
+        }
+      })();
     })().catch((err) => {
       console.error('Failed to initialize Supabase:', err);
       gate.pendingFailed = true;
@@ -4375,7 +4265,9 @@ export default function App() {
       setMovies(prevSnapshot);
       return;
     }
-    void deletePublicMovie(supabase, movie.id).catch((err) => {
+    void ensureAnonymousSession(supabase)
+      .then(() => deletePublicMovie(supabase, movie.id))
+      .catch((err) => {
       console.error('Failed to delete public movie:', err);
       setLibraryActionError(
         err instanceof Error
@@ -4401,7 +4293,9 @@ export default function App() {
       return;
     }
     const updatedMovie: Movie = { ...current, personalRating: newRating };
-    void upsertPublicMovie(supabase, updatedMovie).catch((err) => {
+    void ensureAnonymousSession(supabase)
+      .then(() => upsertPublicMovie(supabase, updatedMovie))
+      .catch((err) => {
       console.error('Failed to update personal rating:', err);
       setLibraryActionError(
         err instanceof Error ? `Failed to save rating: ${err.message}` : 'Failed to save rating.'
@@ -4445,6 +4339,7 @@ export default function App() {
     supabaseRef.current = supabase;
 
     try {
+      await ensureAnonymousSession(supabase);
       await updatePublicMovieTrailerUrl(supabase, selectedMovie.id, normalized);
       const updatedMovie: Movie = { ...selectedMovie, trailerUrl: normalized };
       setMovies((prev) => prev.map((m) => (m.id === updatedMovie.id ? updatedMovie : m)));
@@ -4543,6 +4438,7 @@ export default function App() {
     void (async () => {
       setIsPosterApplying(true);
       try {
+        await ensureAnonymousSession(supabase);
         const { posterStoragePath, signedPosterUrl } = await uploadPublicPosterFileAndSign(
           supabase,
           targetMovie.id,
@@ -4604,6 +4500,7 @@ export default function App() {
     void (async () => {
       setIsPosterSyncing(true);
       try {
+        await ensureAnonymousSession(supabase);
         const updatedMovie = await syncPublicMoviePosterFromStorage(supabase, selectedMovie);
         try {
           await syncLoadingWallThumbForMovie(supabase, updatedMovie);
@@ -5339,8 +5236,6 @@ export default function App() {
     ) {
       return;
     }
-    const supabase = supabaseRef.current;
-    if (!supabase) return;
     const layout = computeLoadingWallLayout(libraryGridContentWidthPx, posterSize);
     const slotCount = countLoadingWallThumbSlots(
       layout.columnCount,
@@ -5352,17 +5247,16 @@ export default function App() {
     const roundItems = selectLoadingWallRoundItems(loadingWallManifestPool, slotCount);
     if (roundItems.length === 0) return;
     loadingWallRoundSignStartedRef.current = true;
-    void signLoadingWallThumbPosters(supabase, roundItems)
-      .then((posters) => {
-        if (loadingWallShuffleKeyRef.current != null) return;
-        loadingWallShuffleKeyRef.current = `manifest:${posters.map((poster) => poster.id).join('|')}`;
-        setLoadingWallPosters(posters);
-      })
-      .catch((error) => {
-        console.warn('Loading wall thumbnail signing failed; falling back to posterUrl.', error);
-        loadingWallRoundSignStartedRef.current = false;
-        setLoadingWallManifestFailed(true);
-      });
+    try {
+      const posters = publicLoadingWallThumbPosters(roundItems);
+      if (loadingWallShuffleKeyRef.current != null) return;
+      loadingWallShuffleKeyRef.current = `manifest:${posters.map((poster) => poster.id).join('|')}`;
+      setLoadingWallPosters(posters);
+    } catch (error) {
+      console.warn('Loading wall thumbnail public URL failed; falling back to posterUrl.', error);
+      loadingWallRoundSignStartedRef.current = false;
+      setLoadingWallManifestFailed(true);
+    }
   }, [
     isMoviesHydrated,
     movies,
@@ -8069,8 +7963,6 @@ export default function App() {
                   onOpenPosterPreview={(el, enableSourceHero) =>
                     openPosterPreviewFromElement(movie, el, enableSourceHero)
                   }
-                  onRefreshPosterSignedUrl={refreshPosterSignedUrlOnce}
-                  posterSignEpoch={posterSignEpoch}
                   posterSignFailed={posterSignFailedIds.has(movie.id)}
                 />
               ))}
@@ -8161,8 +8053,6 @@ export default function App() {
                   onOpenPosterPreview={(el, enableSourceHero) =>
                     openPosterPreviewFromElement(movie, el, enableSourceHero)
                   }
-                  onRefreshPosterSignedUrl={refreshPosterSignedUrlOnce}
-                  posterSignEpoch={posterSignEpoch}
                   posterSignFailed={posterSignFailedIds.has(movie.id)}
                 />
               ))}
@@ -8394,9 +8284,8 @@ export default function App() {
                       ) || undefined
                     }
                     onError={() => {
-                      const storagePath = posterPreviewMovie.posterStoragePath?.trim();
-                      if (!storagePath || !isSignedStoragePosterUrl(posterPreviewMovie.posterUrl)) return;
-                      void refreshPosterSignedUrlOnce(posterPreviewMovie.id, storagePath);
+                      if (!isPublicStoragePosterUrl(posterPreviewMovie.posterUrl)) return;
+                      setPosterSignFailedIds((prev) => new Set(prev).add(posterPreviewMovie.id));
                     }}
                     alt={posterPreviewMovie.title}
                     referrerPolicy="no-referrer"
@@ -9637,16 +9526,7 @@ interface MovieCardProps {
     posterSourceElement: HTMLElement | null,
     enableSourceHero: boolean,
   ) => void;
-  /**
-   * Storage 海报专用：当 signed URL 过期导致 `img` 加载失败时，尝试为该 `poster_storage_path`
-   * 重新签名一次并更新该片的 `posterUrl`。
-   *
-   * 返回新的 URL 表示可重试；返回 null 表示无法刷新或已重试过一次（避免无限循环）。
-   */
-  onRefreshPosterSignedUrl?: (movieId: string, storagePath: string) => Promise<string | null>;
-  /** Supabase 客户端就绪后递增，让视口内海报重新尝试签名。 */
-  posterSignEpoch?: number;
-  /** 签名用尽后为 true，海报槽改显示占位而不是继续转圈。 */
+  /** 公开海报加载失败后为 true，海报槽改走外链或占位。 */
   posterSignFailed?: boolean;
   /** 片库根节点注册（网格卡片 / 列表行），用于新增后滚动定位。 */
   registerLibraryItemEl?: (el: HTMLElement | null) => void;
@@ -10435,8 +10315,6 @@ function MovieCard({
   onShowPoster,
   isPreviewEnterSourceActive,
   onOpenPosterPreview,
-  onRefreshPosterSignedUrl,
-  posterSignEpoch,
   posterSignFailed = false,
   registerLibraryItemEl,
 }: MovieCardProps) {
@@ -10516,40 +10394,8 @@ function MovieCard({
   }, [movie.posterUrl, movie.id, movie.isMetadataPending, posterListIndex]);
 
   useEffect(() => {
-    // posterUrl 刷新（重签成功）或切换到新电影时：清掉失败态并允许一次新的 onError→重签。
     setPosterFailed(false);
   }, [movie.id, movie.posterUrl]);
-
-  /**
-   * 有 Storage 路径且当前还不是签名地址时才签名。外链 `posterUrl` 不挡住签名。
-   * 签名失败后不再排队，展示层改用外链。
-   */
-  useEffect(() => {
-    const storagePath = movie.posterStoragePath?.trim();
-    if (
-      !storagePath ||
-      isSignedStoragePosterUrl(movie.posterUrl) ||
-      posterSignFailed ||
-      !onRefreshPosterSignedUrl
-    ) {
-      return;
-    }
-    const el = libraryItemRootElRef.current;
-    if (!el || typeof IntersectionObserver === 'undefined') {
-      void onRefreshPosterSignedUrl(movie.id, storagePath);
-      return;
-    }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (!entries.some((entry) => entry.isIntersecting)) return;
-        observer.disconnect();
-        void onRefreshPosterSignedUrl(movie.id, storagePath);
-      },
-      { rootMargin: '240px' },
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [movie.id, movie.posterStoragePath, movie.posterUrl, onRefreshPosterSignedUrl, posterSignEpoch, posterSignFailed]);
 
   React.useEffect(() => {
     let overflowRafId: number | null = null;
@@ -10935,12 +10781,10 @@ function MovieCard({
     posterExternalUrl: movie.posterExternalUrl,
     hasStoragePath: hasPosterStoragePath,
     signFailed: posterSignFailed,
-    signedImageFailed: false,
+    signedImageFailed: posterFailed && isPublicStoragePosterUrl(movie.posterUrl),
   });
-  const retryingSignedPoster = posterFailed && isSignedStoragePosterUrl(resolvedPosterUrl) && !posterSignFailed;
-  const externalPosterFailed = posterFailed && Boolean(resolvedPosterUrl) && !isSignedStoragePosterUrl(resolvedPosterUrl);
-  const displayPosterUrl = retryingSignedPoster || externalPosterFailed ? '' : resolvedPosterUrl;
-  const posterImageFailed = externalPosterFailed || (posterSignFailed && !resolvedPosterUrl);
+  const displayPosterUrl = resolvedPosterUrl;
+  const posterImageFailed = posterFailed && !resolvedPosterUrl;
   const showPosterSlotLoading =
     posterFrameMode({
       posterUrl: displayPosterUrl,
@@ -10950,29 +10794,12 @@ function MovieCard({
     }) !== 'image' || !posterNaturalLoaded;
 
   /**
-   * 海报加载失败时重新排队签名。次数用尽后才留下占位。
+   * 公开海报加载失败时改走外链兜底；没有外链才留占位。
    */
-  const handlePosterImgError = useCallback((event: React.SyntheticEvent<HTMLImageElement>) => {
+  const handlePosterImgError = useCallback(() => {
     setPosterNaturalLoaded(true);
-    const failedSrc = event.currentTarget.currentSrc || event.currentTarget.src;
-    const storagePath = movie.posterStoragePath?.trim();
-    const external = movie.posterExternalUrl?.trim() ?? '';
-    if (!storagePath || !isSignedStoragePosterUrl(failedSrc) || !onRefreshPosterSignedUrl) {
-      setPosterFailed(true);
-      return;
-    }
     setPosterFailed(true);
-    void onRefreshPosterSignedUrl(movie.id, storagePath).then((nextUrl) => {
-      if (nextUrl) {
-        setPosterFailed(false);
-        setPosterNaturalLoaded(false);
-        return;
-      }
-      // 签名用尽：有外链就改画外链，没有才留占位。
-      setPosterFailed(!external);
-      setPosterNaturalLoaded(false);
-    });
-  }, [movie.id, movie.posterExternalUrl, movie.posterStoragePath, onRefreshPosterSignedUrl]);
+  }, []);
 
   /**
    * 列表行入场/退场不用 `opacity`：与 `border-b` 同层时易与背景色 transition 合成出分割线「白闪」，仅用横向位移。

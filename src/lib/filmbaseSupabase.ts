@@ -1,12 +1,12 @@
 import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
 import type { Movie, MovieCastDetail } from '../types';
 import { parseGenreMix } from './genreMixView';
+import { posterPublicUrl } from './posterPublicUrl';
 
 const SAVED_MOVIES_TABLE = 'filmbase_saved_movies';
 /** 共享公共片单：所有用户读写的唯一可见库表（无 `owner_id`，主键 `movie_id`）。 */
 const PUBLIC_MOVIES_TABLE = 'filmbase_public_movies';
 const POSTERS_BUCKET = 'filmbase-posters';
-const SIGNED_URL_TTL_SECONDS = 60 * 60; // 1 hour
 const LOCALSTORAGE_MIGRATION_MARKER = 'filmbase_supabase_migrated_v1';
 /** 一次性把当前匿名用户的 saved → public 迁移标记。 */
 const LOCALSTORAGE_SAVED_TO_PUBLIC_MARKER = 'filmbase_saved_to_public_migrated_v1';
@@ -54,11 +54,6 @@ type LibraryMovieRow = Omit<SavedMovieRow, 'owner_id'> & {
   genre_mix?: unknown;
 };
 
-const signedUrlCache = new Map<
-  string,
-  { signedUrl: string; expiresAtMs: number; promise?: Promise<string> }
->();
-
 function dataUrlToBlob(dataUrl: string): Blob {
   const match = dataUrl.match(/^data:(.*?);base64,(.*)$/);
   if (!match) throw new Error('Invalid data URL.');
@@ -79,11 +74,6 @@ function posterStoragePath(uid: string, movieId: string): string {
 /** 共享海报路径：`shared/{movieId}/poster.jpg`；与具体用户 uid 解耦。 */
 function publicPosterStoragePath(movieId: string): string {
   return `${PUBLIC_POSTER_PATH_PREFIX}/${movieId}/poster.jpg`;
-}
-
-function posterUrlForUIFromSignedUrl(signedUrl: string): string {
-  // UI 只认 movie.posterUrl，因此我们把 signedUrl 直接回填即可。
-  return signedUrl;
 }
 
 /** 将 DB / JSON 中的值规范为 `string[]`。 */
@@ -121,56 +111,15 @@ function withCacheBuster(url: string, v: number): string {
 }
 
 /**
- * 把 `poster_storage_path` 转换成 UI 可用的 signed URL，并缓存 1 小时有效期。
+ * 把 `poster_storage_path` 转成公开读 URL。读图不登录、不签名。
+ *
+ * @param storagePath Storage 对象路径
+ * @param cacheBust 替换同一路径后用于避开旧缓存；普通读图不传
  */
-async function storagePathToSignedUrl(
-  supabase: SupabaseClient,
-  storagePath: string
-): Promise<string> {
-  const now = Date.now();
-  const cached = signedUrlCache.get(storagePath);
-  if (cached?.signedUrl && cached.expiresAtMs > now + 5_000) {
-    return cached.signedUrl;
-  }
-
-  if (!cached?.promise) {
-    const p = (async () => {
-      const { data, error } = await supabase.storage
-        .from(POSTERS_BUCKET)
-        .createSignedUrl(storagePath, SIGNED_URL_TTL_SECONDS);
-      if (error) throw error;
-      const signedUrl = data?.signedUrl;
-      if (!signedUrl) throw new Error('Signed URL was empty.');
-
-      signedUrlCache.set(storagePath, {
-        signedUrl,
-        expiresAtMs: now + SIGNED_URL_TTL_SECONDS * 1000,
-      });
-      return signedUrl;
-    })();
-
-    signedUrlCache.set(storagePath, { signedUrl: cached?.signedUrl ?? '', expiresAtMs: 0, promise: p });
-    try {
-      const resolved = await p;
-      signedUrlCache.set(storagePath, {
-        signedUrl: resolved,
-        expiresAtMs: Date.now() + SIGNED_URL_TTL_SECONDS * 1000,
-      });
-      return resolved;
-    } catch (err) {
-      signedUrlCache.delete(storagePath);
-      throw err;
-    }
-  }
-
-  const existingPromise = signedUrlCache.get(storagePath)?.promise;
-  if (!existingPromise) throw new Error('Unexpected signed URL cache state.');
-  try {
-    return await existingPromise;
-  } catch (err) {
-    signedUrlCache.delete(storagePath);
-    throw err;
-  }
+function storagePathToPublicPosterUrl(storagePath: string, cacheBust?: number): string {
+  const publicUrl = posterPublicUrl(storagePath);
+  if (!publicUrl) throw new Error('Public poster URL was empty.');
+  return cacheBust ? withCacheBuster(publicUrl, cacheBust) : publicUrl;
 }
 
 function rowToMovieBase(row: LibraryMovieRow): Movie {
@@ -281,55 +230,26 @@ const PUBLIC_LIBRARY_LIST_SELECT_COLUMNS = `${LIBRARY_LIST_SELECT_COLUMNS},${PUB
 const PUBLIC_LIBRARY_MOVIE_SELECT_COLUMNS = `${LIBRARY_MOVIE_SELECT_COLUMNS},${PUBLIC_GENRE_MIX_COLUMN}`;
 
 /**
- * 将库表行（无 `owner_id` 要求）映射为 `Movie[]`，并处理 `poster_storage_path` → signed URL。
+ * 将库表行（无 `owner_id` 要求）映射为 `Movie[]`，并把 `poster_storage_path` 填成公开 URL。
  */
 async function hydrateMoviesFromLibraryRows(
-  supabase: SupabaseClient,
+  _supabase: SupabaseClient,
   rows: LibraryMovieRow[],
   onProgress?: (completed: number, total: number) => void,
-  options?: { signPosters?: boolean },
 ): Promise<Movie[]> {
-  const signPosters = options?.signPosters !== false;
-  const storagePaths = signPosters
-    ? Array.from(
-        new Set(
-          rows
-            .map((row) => row.poster_storage_path)
-            .filter((path): path is string => Boolean(path)),
-        ),
-      )
-    : [];
-  const signedUrlByPath = new Map<string, string>();
-
-  if (storagePaths.length > 0) {
-    const { data, error } = await supabase.storage
-      .from(POSTERS_BUCKET)
-      .createSignedUrls(storagePaths, SIGNED_URL_TTL_SECONDS);
-    if (error) throw error;
-
-    for (const item of data) {
-      if (item.path && item.signedUrl) signedUrlByPath.set(item.path, item.signedUrl);
-    }
-  }
-
   return rows.map((row, index) => {
     const movie = rowToMovieBase(row);
     const external = row.poster_url?.trim() ?? '';
     const durableExternal =
       external.startsWith('http') &&
       !external.includes('/storage/v1/object/sign/') &&
+      !external.includes('/storage/v1/object/public/') &&
       !external.includes('picsum.photos')
         ? external
         : '';
     if (durableExternal) movie.posterExternalUrl = durableExternal;
     if (row.poster_storage_path) {
-      const signedUrl = signedUrlByPath.get(row.poster_storage_path);
-      if (signedUrl) {
-        movie.posterUrl = posterUrlForUIFromSignedUrl(signedUrl);
-      } else if (!signPosters) {
-        // 先留外链在 posterUrl，展示层在签名完成前不画它。签名失败再回退。
-        movie.posterUrl = durableExternal;
-      }
+      movie.posterUrl = storagePathToPublicPosterUrl(row.poster_storage_path);
     } else if (row.poster_url?.trim()) {
       movie.posterUrl = row.poster_url.trim();
       movie.posterStoragePath = undefined;
@@ -348,7 +268,7 @@ async function hydrateMoviesFromLibraryRows(
 }
 
 /**
- * 从 Supabase 读取公共片单的列表列。Storage 海报等到卡片进入视口再签名。
+ * 从 Supabase 读取公共片单的列表列。Storage 海报直接填公开 URL。
  */
 export async function loadPublicMovies(
   supabase: SupabaseClient,
@@ -362,7 +282,7 @@ export async function loadPublicMovies(
 
   const rows = (data ?? []) as unknown as LibraryMovieRow[];
   onProgress?.(0, rows.length);
-  return hydrateMoviesFromLibraryRows(supabase, rows, onProgress, { signPosters: false });
+  return hydrateMoviesFromLibraryRows(supabase, rows, onProgress);
 }
 
 /**
@@ -399,30 +319,7 @@ export async function loadPublicMovieDetails(
 }
 
 /**
- * 为一批 Storage 路径签名。视口内海报共用这一次请求。
- *
- * @param supabase Supabase 客户端
- * @param storagePaths 需要签名的路径
- */
-export async function signPosterStoragePaths(
-  supabase: SupabaseClient,
-  storagePaths: string[],
-): Promise<Map<string, string>> {
-  const unique = [...new Set(storagePaths.map((path) => path.trim()).filter(Boolean))];
-  const signed = new Map<string, string>();
-  if (unique.length === 0) return signed;
-  const { data, error } = await supabase.storage
-    .from(POSTERS_BUCKET)
-    .createSignedUrls(unique, SIGNED_URL_TTL_SECONDS);
-  if (error) throw error;
-  for (const item of data ?? []) {
-    if (item.path && item.signedUrl) signed.set(item.path, item.signedUrl);
-  }
-  return signed;
-}
-
-/**
- * 从 Supabase 读取当前匿名用户的 saved movies，并把 Storage 海报回填为 signed URL。
+ * 从 Supabase 读取当前匿名用户的 saved movies，并把 Storage 海报回填为公开 URL。
  */
 export async function loadSavedMovies(
   supabase: SupabaseClient,
@@ -654,15 +551,12 @@ export async function uploadPosterDataUrlAndSign(
 
   // 替换同一路径对象后，需要生成一个“全新”的 signed URL。
   // 1) 清掉内存缓存，避免复用旧 signedUrl
-  signedUrlCache.delete(path);
-  // 2) 重新签名，并附加 cache-busting 参数，避免浏览器/中间层缓存命中旧图片内容
-  const signedUrl = await storagePathToSignedUrl(supabase, path);
-  const cacheBusted = withCacheBuster(signedUrl, Date.now());
+  const cacheBusted = storagePathToPublicPosterUrl(path, Date.now());
   return { posterStoragePath: path, signedPosterUrl: cacheBusted };
 }
 
 /**
- * 上传原始海报文件（不缩放不转码）并回填 signed URL + storage path。
+ * 上传原始海报文件（不缩放不转码）并回填公开 URL + storage path。
  *
  * 注意：Storage 路径仍使用固定的 `{uid}/{movieId}/poster.jpg`，但会以文件自身的 `mime type` 作为 `contentType` 上传，
  * 以便浏览器正确渲染（扩展名与真实格式不一致也能工作）。
@@ -689,14 +583,12 @@ export async function uploadPosterFileAndSign(
     });
   if (uploadError) throw uploadError;
 
-  signedUrlCache.delete(path);
-  const signedUrl = await storagePathToSignedUrl(supabase, path);
-  const cacheBusted = withCacheBuster(signedUrl, Date.now());
+  const cacheBusted = storagePathToPublicPosterUrl(path, Date.now());
   return { posterStoragePath: path, signedPosterUrl: cacheBusted };
 }
 
 /**
- * 从 Storage 下载该片 `poster.jpg`，确认存在后刷新签名 URL，并 upsert 行：
+ * 从 Storage 下载该片 `poster.jpg`，确认存在后回填公开 URL，并 upsert 行：
  * `poster_storage_path` 为唯一来源、`poster_url` 置空，避免元数据里残留外链覆盖 Storage。
  *
  * @param supabase 已鉴权的客户端
@@ -720,9 +612,7 @@ export async function syncPosterMetadataFromStorage(
     throw new Error('Storage 中该路径无有效海报文件。');
   }
 
-  signedUrlCache.delete(path);
-  const signedUrl = await storagePathToSignedUrl(supabase, path);
-  const signedPosterUrl = withCacheBuster(signedUrl, Date.now());
+  const signedPosterUrl = storagePathToPublicPosterUrl(path, Date.now());
 
   const updated: Movie = {
     ...movie,
@@ -747,7 +637,7 @@ export async function upsertSavedMovieFromUI(
 }
 
 /**
- * 校验该 storage 路径仍存在，并刷新签名 URL（带 cache-buster），随后把公共行的
+ * 校验该 storage 路径仍存在，并回填公开 URL（带 cache-buster），随后把公共行的
  * `poster_storage_path` 设为该路径，`poster_url` 置空（以 storage 为唯一来源）。
  *
  * 适用于「Use Storage Poster」按钮：当其它用户已上传过更高分辨率海报、
@@ -769,9 +659,7 @@ export async function syncPublicMoviePosterFromStorage(
     throw new Error('Storage 中该路径无有效海报文件。');
   }
 
-  signedUrlCache.delete(path);
-  const signedUrl = await storagePathToSignedUrl(supabase, path);
-  const signedPosterUrl = withCacheBuster(signedUrl, Date.now());
+  const signedPosterUrl = storagePathToPublicPosterUrl(path, Date.now());
 
   const updated: Movie = {
     ...movie,
@@ -795,6 +683,7 @@ function movieToPublicRecord(movie: Movie): LibraryMovieRow {
   const posterFallbackPlaceholder = 'https://picsum.photos/seed/movie/400/600';
   const externalPoster = movie.posterUrl?.startsWith('http')
     && !movie.posterUrl.includes('/storage/v1/object/sign/')
+    && !movie.posterUrl.includes('/storage/v1/object/public/')
     ? movie.posterUrl
     : null;
 
@@ -902,12 +791,10 @@ export async function deletePublicMovie(
 }
 
 /**
- * 上传原始海报文件到共享路径，并回填 signed URL + storage path。
+ * 上传原始海报文件到共享路径，并回填公开 URL + storage path。
  *
  * Storage 路径：`shared/{movieId}/poster.jpg`，与具体用户 uid 解耦，
  * 便于其它用户读取同一对象并显示同一张海报。
- *
- * 注意：bucket 仍为私有；需要 Storage 策略允许已认证用户读 `shared/*`。
  */
 export async function uploadPublicPosterFileAndSign(
   supabase: SupabaseClient,
@@ -929,14 +816,12 @@ export async function uploadPublicPosterFileAndSign(
     });
   if (uploadError) throw uploadError;
 
-  signedUrlCache.delete(path);
-  const signedUrl = await storagePathToSignedUrl(supabase, path);
-  const cacheBusted = withCacheBuster(signedUrl, Date.now());
+  const cacheBusted = storagePathToPublicPosterUrl(path, Date.now());
   return { posterStoragePath: path, signedPosterUrl: cacheBusted };
 }
 
 /**
- * 按 `movie_id` 拉取一条公共行并 hydrate（处理 storage 海报签名）。
+ * 按 `movie_id` 拉取一条公共行并 hydrate（处理 storage 海报公开 URL）。
  * 用于 realtime INSERT/UPDATE 后，把单条行同步到 UI。
  */
 export async function loadPublicMovieById(

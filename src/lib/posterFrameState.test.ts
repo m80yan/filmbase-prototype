@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canSignPoster, nextSignAttempt, posterFrameMode, resolvePosterDisplayUrl } from './posterFrameState';
+import { posterFrameMode, resolvePosterDisplayUrl } from './posterFrameState';
 
 describe('poster frame', () => {
   it('shows a loading slot instead of an empty poster when a storage path exists', () => {
@@ -12,7 +12,7 @@ describe('poster frame', () => {
     ).toBe('loading');
   });
 
-  it('shows a fallback after signing fails and allows another try until the limit', () => {
+  it('shows a fallback after the public poster fails and no url remains', () => {
     expect(
       posterFrameMode({
         posterUrl: '',
@@ -20,48 +20,27 @@ describe('poster frame', () => {
         imageFailed: true,
       }),
     ).toBe('fallback');
-    expect(nextSignAttempt(0, false, true)).toBe(0);
-    expect(canSignPoster(0, false)).toBe(false);
-    expect(nextSignAttempt(0, true, true)).toBe(1);
-    expect(canSignPoster(1, true)).toBe(true);
-    expect(canSignPoster(3, true)).toBe(false);
   });
 });
 
 describe('poster display priority', () => {
-  const signed = 'https://example.supabase.co/storage/v1/object/sign/filmbase-posters/shared/tt0133093/poster.jpg?token=1';
+  const publicUrl =
+    'https://example.supabase.co/storage/v1/object/public/filmbase-posters/shared/tt0133093/poster.jpg';
   const external = 'https://image.tmdb.org/t/p/w500/matrix.jpg';
 
-  it('prefers the signed url while a storage path exists', () => {
+  it('prefers the public url while a storage path exists', () => {
     expect(resolvePosterDisplayUrl({
-      posterUrl: signed,
+      posterUrl: publicUrl,
       posterExternalUrl: external,
       hasStoragePath: true,
       signFailed: false,
       signedImageFailed: false,
-    })).toBe(signed);
+    })).toBe(publicUrl);
   });
 
-  it('hides the external url until signing finishes', () => {
+  it('falls back to the external url when the public image fails', () => {
     expect(resolvePosterDisplayUrl({
-      posterUrl: external,
-      posterExternalUrl: external,
-      hasStoragePath: true,
-      signFailed: false,
-      signedImageFailed: false,
-    })).toBe('');
-  });
-
-  it('falls back to the external url when signing or the signed image fails', () => {
-    expect(resolvePosterDisplayUrl({
-      posterUrl: external,
-      posterExternalUrl: external,
-      hasStoragePath: true,
-      signFailed: true,
-      signedImageFailed: false,
-    })).toBe(external);
-    expect(resolvePosterDisplayUrl({
-      posterUrl: signed,
+      posterUrl: publicUrl,
       posterExternalUrl: external,
       hasStoragePath: true,
       signFailed: false,
