@@ -29,8 +29,11 @@ export const VHS_ZOOM_MIN_DISTANCE = 1;
 /** 滚轮缩放最远距离。 */
 export const VHS_ZOOM_MAX_DISTANCE = 9;
 
-/** 侧栏缩小盒高度，px。 */
-export const VHS_SIDEBAR_BOX_HEIGHT_PX = 72;
+/** 侧栏缩小盒高度，px（72px × 2）。 */
+export const VHS_SIDEBAR_BOX_HEIGHT_PX = 144;
+
+/** 侧栏收成 w-0 时舞台左下角浮动兜底入口高度，px（维持现行）。 */
+export const VHS_FLOATING_BOX_HEIGHT_PX = 72;
 
 /**
  * 把俯仰角钳在原站范围内。

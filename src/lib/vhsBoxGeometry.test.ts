@@ -1,13 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { vhsBoxDimensionsFromSpread, vhsSpreadUvSlices } from './vhsBoxGeometry';
+import {
+  VHS_BOX_STANDARD_HEIGHT,
+  VHS_REAL_BOX_MM,
+  vhsBoxDimensionsFromSpread,
+  vhsSpreadUvSlices,
+} from './vhsBoxGeometry';
 import { VHS_SLIPCASE_FOLDS } from './vhsSleeveCatalog';
 
 describe('vhsBoxDimensionsFromSpread', () => {
-  it('normalizes front width to 1 and derives depth and height from folds', () => {
-    const dims = vhsBoxDimensionsFromSpread(242, 190, VHS_SLIPCASE_FOLDS);
-    expect(dims.width).toBe(1);
-    expect(dims.depth).toBeCloseTo(26 / 108, 5);
-    expect(dims.height).toBeCloseTo(190 / 108, 5);
+  it('calibrates box height/width to real VHS proportions (190x102x25 mm) and derives depth from folds', () => {
+    const dims = vhsBoxDimensionsFromSpread(1586, 1130, VHS_SLIPCASE_FOLDS);
+    expect(dims.height).toBeCloseTo(VHS_BOX_STANDARD_HEIGHT, 6);
+    expect(dims.height / dims.width).toBeCloseTo(VHS_REAL_BOX_MM.height / VHS_REAL_BOX_MM.width, 5);
+    expect(dims.depth / dims.width).toBeCloseTo(VHS_REAL_BOX_MM.depth / VHS_REAL_BOX_MM.width, 5);
   });
 });
 

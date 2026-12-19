@@ -7,12 +7,15 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { vhsBoxDimensionsFromSpread, type VhsSpreadFolds } from './vhsBoxGeometry';
 
 const PLASTIC = {
-  color: 0x333333,
-  roughness: 0.55,
-  metalness: 0.05,
-  clearcoat: 0.5,
-  clearcoatRoughness: 0.3,
+  color: 0x161616,
+  roughness: 0.82,
+  metalness: 0.02,
+  clearcoat: 0.1,
+  clearcoatRoughness: 0.7,
 };
+
+/** 贴近实物的圆角半径（约 1.4 mm），避免顶底面出现过厚塑料边帽。 */
+const VHS_BOX_BEVEL_RADIUS = 0.012;
 
 /**
  * 按顶点位置把 rounded-box UV 映射到展开图的 back / spine / front。
@@ -85,7 +88,7 @@ export function createVhsBoxMesh(
   folds: VhsSpreadFolds,
 ): THREE.Mesh {
   const dims = vhsBoxDimensionsFromSpread(imageWidth, imageHeight, folds);
-  const geometry = new RoundedBoxGeometry(dims.width, dims.height, dims.depth, 3, 0.02);
+  const geometry = new RoundedBoxGeometry(dims.width, dims.height, dims.depth, 3, VHS_BOX_BEVEL_RADIUS);
   applyVhsSpreadUvs(geometry, folds);
 
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -94,10 +97,10 @@ export function createVhsBoxMesh(
 
   const printed = new THREE.MeshPhysicalMaterial({
     map: texture,
-    roughness: 0.48,
+    roughness: 0.42,
     metalness: 0.02,
-    clearcoat: 0.35,
-    clearcoatRoughness: 0.4,
+    clearcoat: 0.28,
+    clearcoatRoughness: 0.45,
   });
   const plastic = new THREE.MeshPhysicalMaterial(PLASTIC);
 

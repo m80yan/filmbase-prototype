@@ -41,7 +41,10 @@ describe('vhsSpreadTextureUrl', () => {
 });
 
 describe('vhsPreviewHeaderLabel', () => {
-  it('writes title and year only', () => {
-    expect(vhsPreviewHeaderLabel('Akira', 1988)).toBe('Akira / 1988');
+  it('omits region when empty and appends it when provided', () => {
+    expect(vhsPreviewHeaderLabel('Akira', 1988)).toBe('Akira - 1988');
+    expect(vhsPreviewHeaderLabel('Akira', 1988, '')).toBe('Akira - 1988');
+    expect(vhsPreviewHeaderLabel('Akira', 1988, '   ')).toBe('Akira - 1988');
+    expect(vhsPreviewHeaderLabel('Akira', 1988, 'UK')).toBe('Akira - 1988 - UK');
   });
 });

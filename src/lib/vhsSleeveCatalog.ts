@@ -1,6 +1,6 @@
 /**
  * VHS 3D 原型硬编码封套目录。图片只保留 videotapes.io CDN 外链，不下载、不转托管。
- * 地区 / 厂牌本轮未写入 Header；出处统一标注 videotapes.io。
+ * 地区字段等用户确认后再填；出处统一标注 videotapes.io。
  */
 
 export type VhsSleeveRecord = {
@@ -10,21 +10,22 @@ export type VhsSleeveRecord = {
   label: string;
   spreadUrl: string;
   source: 'videotapes.io';
-  /** 展开图从左到右：back | spine | front。无 API folds 时用 slipcase 估算。 */
-  folds: { left: number; right: number; source: 'estimated' };
+  /** 展开图从左到右：back | spine | front。 */
+  folds: { left: number; right: number; source: 'measured' | 'estimated' };
   width: number;
   height: number;
 };
 
-/** videotapes.io 默认 slipcase：宽 108、厚 26，folds = 前面宽 / 展开宽。 */
+/** 真实标准 VHS 封套默认折线（宽 102、厚 25 mm，总展开宽 229 mm）。 */
 export const VHS_SLIPCASE_FOLDS = {
-  left: 108 / (2 * 108 + 26),
-  right: (108 + 26) / (2 * 108 + 26),
+  left: 102 / (2 * 102 + 25),
+  right: (102 + 25) / (2 * 102 + 25),
   source: 'estimated' as const,
 };
 
 /**
  * 本轮 4 部手动复制链接。三条 thumb1200 已 curl 换成 spread.jpg。
+ * folds 除白底的 A Clockwork Orange 维持对称估算外，其余三部按展开图实测折痕对齐。
  */
 export const VHS_SLEEVE_CATALOG: readonly VhsSleeveRecord[] = [
   {
@@ -35,7 +36,7 @@ export const VHS_SLEEVE_CATALOG: readonly VhsSleeveRecord[] = [
     spreadUrl:
       'https://covers.videotapes.io/sleeves/28ea64e4-249e-49d5-9d05-a2a6a588f7ad/d4af9d2a/spread.jpg',
     source: 'videotapes.io',
-    folds: VHS_SLIPCASE_FOLDS,
+    folds: { left: 0.448, right: 0.554, source: 'estimated' },
     width: 1585,
     height: 1138,
   },
@@ -47,7 +48,7 @@ export const VHS_SLEEVE_CATALOG: readonly VhsSleeveRecord[] = [
     spreadUrl:
       'https://covers.videotapes.io/sleeves/ec2a59d6-10c0-47b1-a92c-147379abee42/836c7580/spread.jpg',
     source: 'videotapes.io',
-    folds: VHS_SLIPCASE_FOLDS,
+    folds: { left: 0.454, right: 0.557, source: 'measured' },
     width: 2989,
     height: 2239,
   },
@@ -59,7 +60,7 @@ export const VHS_SLEEVE_CATALOG: readonly VhsSleeveRecord[] = [
     spreadUrl:
       'https://covers.videotapes.io/sleeves/c165226c-7e73-4eb7-9a1f-efd7154c1a59/5e841dfa/spread.jpg',
     source: 'videotapes.io',
-    folds: VHS_SLIPCASE_FOLDS,
+    folds: { left: 0.453, right: 0.544, source: 'measured' },
     width: 1586,
     height: 1130,
   },
@@ -71,7 +72,7 @@ export const VHS_SLEEVE_CATALOG: readonly VhsSleeveRecord[] = [
     spreadUrl:
       'https://covers.videotapes.io/sleeves/187f24ba-0e42-4b83-adb0-22102a8f25f1/ae200b46/spread.jpg',
     source: 'videotapes.io',
-    folds: VHS_SLIPCASE_FOLDS,
+    folds: { left: 0.447, right: 0.557, source: 'measured' },
     width: 1586,
     height: 1213,
   },
@@ -114,11 +115,17 @@ export function vhsSpreadTextureUrl(spreadUrl: string): string {
 }
 
 /**
- * Preview Header 文案。本轮地区未注，只写 Title / 年份。
+ * 3D 态 Preview Header 文案：有地区写 `Title - 年份 - 地区`，地区为空时只写 `Title - 年份`。
  *
  * @param title 片名
  * @param year 年份
+ * @param region 地区缩写（如 USA / UK / EU），空字符串时省略
  */
-export function vhsPreviewHeaderLabel(title: string, year: number): string {
-  return `${title} / ${year}`;
+export function vhsPreviewHeaderLabel(
+  title: string,
+  year: number,
+  region?: string | null,
+): string {
+  const normalizedRegion = region?.trim() ?? '';
+  return normalizedRegion ? `${title} - ${year} - ${normalizedRegion}` : `${title} - ${year}`;
 }

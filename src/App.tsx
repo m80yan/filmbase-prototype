@@ -18,7 +18,8 @@ import { ensureAnonymousSession, getSupabaseClient, signInAnonymously } from './
 import { invokeGenerateFilmDna } from './lib/generateFilmDna';
 import { loadFilmDnaGraph, saveFilmDnaGraph } from './lib/filmDnaGraphStore';
 import { hydrateFilmDnaTreePosters, normalizeFilmTitleKey } from './lib/filmDnaPosterHydration';
-import { VhsSidebarEntry } from './components/VhsSidebarEntry';
+import { VhsErrorBoundary } from './components/VhsErrorBoundary';
+import { VhsSidebarEntry, VhsSidebarPosterReturn } from './components/VhsSidebarEntry';
 import { findVhsSleeve, vhsPreviewHeaderLabel } from './lib/vhsSleeveCatalog';
 const FilmDnaPanel = lazy(() => import('./components/FilmDnaOverlay'));
 const VhsBoxViewer = lazy(() => import('./components/VhsBoxViewer'));
@@ -6939,11 +6940,28 @@ export default function App() {
         </div>
 
         {isSidebarOpen && previewVhsSleeve ? (
-          <VhsSidebarEntry
-            sleeve={previewVhsSleeve}
-            hidden={isVhs3dOpen}
-            onOpen={() => setIsVhs3dOpen(true)}
-          />
+          isVhs3dOpen && posterPreviewMovie ? (
+            <VhsSidebarPosterReturn
+              title={posterPreviewMovie.title}
+              posterUrl={
+                getPosterPreviewDisplayedSrc(
+                  posterPreviewMovie,
+                  pendingPosterUrl,
+                  isScopedPosterUploadOpen,
+                  posterSignFailedIds.has(posterPreviewMovie.id),
+                ) || previewPosterLiveSrc
+              }
+              onReturn={() => setIsVhs3dOpen(false)}
+            />
+          ) : (
+            <VhsErrorBoundary resetKey={previewVhsSleeve.spreadUrl}>
+              <VhsSidebarEntry
+                sleeve={previewVhsSleeve}
+                hidden={false}
+                onOpen={() => setIsVhs3dOpen(true)}
+              />
+            </VhsErrorBoundary>
+          )
         ) : null}
 
         <div className="mt-auto w-full min-w-[223px] flex-shrink-0 overflow-hidden">
@@ -7144,8 +7162,12 @@ export default function App() {
           <header className="relative flex h-[42px] shrink-0 items-center justify-center overflow-visible px-8 text-center">
             {isPosterPreviewOpen && posterPreviewMovie ? (
               <h1 className="filmbase-preview-title m-0 max-w-full truncate">
-                {isVhs3dOpen
-                  ? vhsPreviewHeaderLabel(posterPreviewMovie.title, posterPreviewMovie.year)
+                {isVhs3dOpen && previewVhsSleeve
+                  ? vhsPreviewHeaderLabel(
+                      posterPreviewMovie.title,
+                      posterPreviewMovie.year,
+                      previewVhsSleeve.region,
+                    )
                   : posterPreviewMovie.title}
               </h1>
             ) : !(isAddModalOpen || isDestructiveConfirmationOpen || isEditTrailerModalOpen || isTrailerOverlayInMain) ? (
@@ -9030,12 +9052,14 @@ export default function App() {
                 className="pointer-events-auto absolute bottom-5 left-5 z-[3]"
                 onClick={(e) => e.stopPropagation()}
               >
-                <VhsSidebarEntry
-                  sleeve={previewVhsSleeve}
-                  hidden={false}
-                  variant="floating"
-                  onOpen={() => setIsVhs3dOpen(true)}
-                />
+                <VhsErrorBoundary resetKey={previewVhsSleeve.spreadUrl}>
+                  <VhsSidebarEntry
+                    sleeve={previewVhsSleeve}
+                    hidden={false}
+                    variant="floating"
+                    onOpen={() => setIsVhs3dOpen(true)}
+                  />
+                </VhsErrorBoundary>
               </div>
             ) : null}
             {isVhs3dOpen && previewVhsSleeve ? (
@@ -9054,9 +9078,19 @@ export default function App() {
                 })()}
               >
                 <div className="h-[min(78dvh,640px)] w-[min(78dvh,640px)]">
-                  <Suspense fallback={null}>
-                    <VhsBoxViewer sleeve={previewVhsSleeve} mode="stage" autoSpin />
-                  </Suspense>
+                  <VhsErrorBoundary
+                    resetKey={previewVhsSleeve.spreadUrl}
+                    onError={() => setIsVhs3dOpen(false)}
+                  >
+                    <Suspense fallback={null}>
+                      <VhsBoxViewer
+                        sleeve={previewVhsSleeve}
+                        mode="stage"
+                        autoSpin
+                        onFallback={() => setIsVhs3dOpen(false)}
+                      />
+                    </Suspense>
+                  </VhsErrorBoundary>
                 </div>
               </div>
             ) : null}
