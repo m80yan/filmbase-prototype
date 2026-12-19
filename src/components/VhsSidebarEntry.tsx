@@ -154,7 +154,7 @@ export function VhsSidebarPosterReturn({
         title="Back to poster preview"
         aria-label="Back to poster preview"
         data-testid="vhs-sidebar-poster-return"
-        className="group/vhsposter relative h-[144px] w-[96px] cursor-pointer overflow-hidden rounded-[6px] border border-white/10 bg-zinc-900 p-0 shadow-[0_8px_24px_rgba(0,0,0,0.45)] transition-transform duration-150 ease-out hover:scale-105 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/40"
+        className="group/vhsposter relative h-[144px] w-[96px] cursor-pointer overflow-hidden rounded-none border border-white/10 bg-zinc-900 p-0 shadow-[0_8px_24px_rgba(0,0,0,0.45)] transition-transform duration-150 ease-out hover:scale-105 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/40"
       >
         {posterUrl && !imgFailed ? (
           <img

@@ -62,7 +62,7 @@ export default function VhsBoxViewer({
     const camera = new THREE.PerspectiveCamera(VHS_CAMERA_FOV_DEG, 1, 0.05, 50);
     camera.position.set(VHS_CAMERA_POSITION.x, VHS_CAMERA_POSITION.y, VHS_CAMERA_POSITION.z);
 
-    let mesh: THREE.Mesh | null = null;
+    let boxObject: THREE.Object3D | null = null;
     let disposed = false;
     let frame = 0;
     let lastTs = performance.now();
@@ -144,13 +144,17 @@ export default function VhsBoxViewer({
         }
         try {
           const image = texture.image as { width?: number; height?: number };
-          mesh = createVhsBoxMesh(
+          boxObject = createVhsBoxMesh(
             texture,
             image.width || sleeve.width,
             image.height || sleeve.height,
             sleeve.folds,
+            {
+              caseType: sleeve.caseType,
+              maxAnisotropy: renderer?.capabilities.getMaxAnisotropy() ?? 8,
+            },
           );
-          group.add(mesh);
+          group.add(boxObject);
         } catch {
           texture.dispose();
           triggerFallback();
@@ -230,9 +234,9 @@ export default function VhsBoxViewer({
         renderer.domElement.removeEventListener('pointercancel', onPointerUp);
         renderer.domElement.removeEventListener('wheel', onWheel);
       }
-      if (mesh) {
-        group.remove(mesh);
-        disposeVhsBoxMesh(mesh);
+      if (boxObject) {
+        group.remove(boxObject);
+        disposeVhsBoxMesh(boxObject);
       }
       try {
         renderer?.dispose();

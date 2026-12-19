@@ -1,13 +1,17 @@
 /**
  * VHS 3D 原型硬编码封套目录。图片只保留 videotapes.io CDN 外链，不下载、不转托管。
- * 地区字段等用户确认后再填；出处统一标注 videotapes.io。
+ * 地区与 caseType 字段均预留待用户确认，不编造值；caseType 未填时渲染默认 clamshell。
  */
+
+import { vhsDefaultFoldsForCaseType, type VhsCaseType } from './vhsBoxGeometry';
 
 export type VhsSleeveRecord = {
   title: string;
   year: number;
   region: string;
   label: string;
+  /** 盒型预留字段（clamshell / slipcase）；未知时留空，渲染默认 clamshell。 */
+  caseType?: VhsCaseType;
   spreadUrl: string;
   source: 'videotapes.io';
   /** 展开图从左到右：back | spine | front。 */
@@ -16,16 +20,20 @@ export type VhsSleeveRecord = {
   height: number;
 };
 
-/** 真实标准 VHS 封套默认折线（宽 102、厚 25 mm，总展开宽 229 mm）。 */
+/** 源码提取 slipcase 默认折线（宽 108、厚 26 mm，left ≈ 0.446，right ≈ 0.554）。 */
 export const VHS_SLIPCASE_FOLDS = {
-  left: 102 / (2 * 102 + 25),
-  right: (102 + 25) / (2 * 102 + 25),
+  ...vhsDefaultFoldsForCaseType('slipcase'),
+  source: 'estimated' as const,
+};
+
+/** 源码提取 clamshell 默认折线（宽 120、厚 27 mm，left ≈ 0.449，right ≈ 0.551）。 */
+export const VHS_CLAMSHELL_FOLDS = {
+  ...vhsDefaultFoldsForCaseType('clamshell'),
   source: 'estimated' as const,
 };
 
 /**
- * 本轮 4 部手动复制链接。三条 thumb1200 已 curl 换成 spread.jpg。
- * folds 除白底的 A Clockwork Orange 维持对称估算外，其余三部按展开图实测折痕对齐。
+ * 本轮 4 部手动复制链接。保留上一轮按展开图实测的折线值，不改回公式值；caseType 留空默认 clamshell。
  */
 export const VHS_SLEEVE_CATALOG: readonly VhsSleeveRecord[] = [
   {
