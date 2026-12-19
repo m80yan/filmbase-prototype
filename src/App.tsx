@@ -6938,7 +6938,7 @@ export default function App() {
           </nav>
         </div>
 
-        {previewVhsSleeve ? (
+        {isSidebarOpen && previewVhsSleeve ? (
           <VhsSidebarEntry
             sleeve={previewVhsSleeve}
             hidden={isVhs3dOpen}
@@ -9019,6 +9019,25 @@ export default function App() {
                   />
               </div>
             </div>
+            {!isSidebarOpen &&
+            previewVhsSleeve &&
+            !isVhs3dOpen &&
+            !isPreviewTrailerPlaying &&
+            !isPosterPreviewSubModeActive &&
+            !isAwaitingPosterApplyConfirm &&
+            !isPosterPreviewEnterAnimating ? (
+              <div
+                className="pointer-events-auto absolute bottom-5 left-5 z-[3]"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <VhsSidebarEntry
+                  sleeve={previewVhsSleeve}
+                  hidden={false}
+                  variant="floating"
+                  onOpen={() => setIsVhs3dOpen(true)}
+                />
+              </div>
+            ) : null}
             {isVhs3dOpen && previewVhsSleeve ? (
               <div
                 className={`absolute inset-0 z-[2] flex items-center justify-center ${

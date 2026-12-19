@@ -8,13 +8,16 @@ import {
 
 describe('findVhsSleeve', () => {
   it('matches the four hardcoded titles and years', () => {
+    expect(findVhsSleeve('A Clockwork Orange', 1971)?.spreadUrl).toContain(
+      '28ea64e4-249e-49d5-9d05-a2a6a588f7ad',
+    );
     expect(findVhsSleeve('Akira', 1988)?.spreadUrl).toContain('ec2a59d6-10c0-47b1-a92c-147379abee42');
     expect(findVhsSleeve('american beauty', 1999)?.title).toBe('American Beauty');
     expect(findVhsSleeve('American History X', 1998)?.year).toBe(1998);
-    expect(findVhsSleeve('2001: A Space Odyssey', 1968)?.artworkMismatch).toMatch(/Clockwork Orange/);
   });
 
   it('returns null when the film has no sleeve', () => {
+    expect(findVhsSleeve('2001: A Space Odyssey', 1968)).toBeNull();
     expect(findVhsSleeve('The Godfather', 1972)).toBeNull();
     expect(findVhsSleeve('Akira', 1999)).toBeNull();
     expect(findVhsSleeve('', 1988)).toBeNull();

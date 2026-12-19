@@ -14,8 +14,6 @@ export type VhsSleeveRecord = {
   folds: { left: number; right: number; source: 'estimated' };
   width: number;
   height: number;
-  /** 链接画面与片名不符时记下，供报告；不据此换图。 */
-  artworkMismatch?: string;
 };
 
 /** videotapes.io 默认 slipcase：宽 108、厚 26，folds = 前面宽 / 展开宽。 */
@@ -30,8 +28,8 @@ export const VHS_SLIPCASE_FOLDS = {
  */
 export const VHS_SLEEVE_CATALOG: readonly VhsSleeveRecord[] = [
   {
-    title: '2001: A Space Odyssey',
-    year: 1968,
+    title: 'A Clockwork Orange',
+    year: 1971,
     region: '',
     label: '',
     spreadUrl:
@@ -40,8 +38,6 @@ export const VHS_SLEEVE_CATALOG: readonly VhsSleeveRecord[] = [
     folds: VHS_SLIPCASE_FOLDS,
     width: 1585,
     height: 1138,
-    artworkMismatch:
-      '展开图画面是 A Clockwork Orange，与片名 2001: A Space Odyssey 不符；按工单不换图。',
   },
   {
     title: 'Akira',
