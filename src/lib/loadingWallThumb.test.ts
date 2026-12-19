@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { parseLoadingWallManifest, thumbPathForCanonical } from './loadingWallThumb';
+import {
+  countLoadingWallThumbSlots,
+  parseLoadingWallManifest,
+  selectLoadingWallRoundItems,
+  thumbPathForCanonical,
+} from './loadingWallThumb';
 
 describe('thumbPathForCanonical', () => {
   it('puts sourceVersion in the shared thumb filename', () => {
@@ -41,5 +46,20 @@ describe('parseLoadingWallManifest', () => {
     });
     expect(parsed?.items.map((item) => item.id)).toEqual(['tt6723592']);
     expect(parsed?.items[0]?.thumbBytes).toBe(13668);
+  });
+});
+
+describe('loading wall round selection', () => {
+  it('counts visible rows plus one prefetch row, not the whole library', () => {
+    const slots = countLoadingWallThumbSlots(4, 255, 40, [0, 58, 22, 74], 640);
+    expect(slots).toBeGreaterThan(4);
+    expect(slots).toBeLessThan(99);
+    expect(slots % 4).toBe(0);
+  });
+
+  it('draws the round from the shuffled pool without taking every film', () => {
+    const pool = Array.from({ length: 99 }, (_, index) => `tt${index}`);
+    expect(selectLoadingWallRoundItems(pool, 20)).toEqual(pool.slice(0, 20));
+    expect(selectLoadingWallRoundItems(pool, 20)).toHaveLength(20);
   });
 });

@@ -7,6 +7,7 @@ import {
   parseLoadingWallManifest,
   shuffleLoadingWallItems,
   type LoadingWallManifest,
+  type LoadingWallManifestItem,
 } from './loadingWallThumb';
 
 /**
@@ -28,27 +29,42 @@ export async function downloadLoadingWallManifest(
 }
 
 /**
- * 拉取 manifest，签名全部 thumb，并打乱成 loading 墙随机池。
- * 只返回 thumb 地址，不包含 canonical 原图。
+ * 拉取 manifest 并打乱成 99 部随机池。只返回路径元数据，不签名、不请求 thumb 文件。
  *
  * @param supabase 已登录客户端
  */
-export async function loadLoadingWallThumbPosters(
+export async function loadLoadingWallManifestPool(
   supabase: SupabaseClient,
-): Promise<LibraryLoadingWallPoster[]> {
+): Promise<LoadingWallManifestItem[]> {
   const manifest = await downloadLoadingWallManifest(supabase);
+  if (manifest.items.length === 0) {
+    throw new Error('Loading wall manifest had no thumbnails.');
+  }
+  return shuffleLoadingWallItems(manifest.items);
+}
+
+/**
+ * 只为本轮墙面格子签名 thumb。不包含 canonical 原图，也不签未入选的池内条目。
+ *
+ * @param supabase 已登录客户端
+ * @param items 本轮抽中的清单条目
+ */
+export async function signLoadingWallThumbPosters(
+  supabase: SupabaseClient,
+  items: readonly LoadingWallManifestItem[],
+): Promise<LibraryLoadingWallPoster[]> {
   const signed = await signPosterStoragePaths(
     supabase,
-    manifest.items.map((item) => item.thumbPath),
+    items.map((item) => item.thumbPath),
   );
   const posters: LibraryLoadingWallPoster[] = [];
-  for (const item of manifest.items) {
+  for (const item of items) {
     const image = signed.get(item.thumbPath)?.trim() ?? '';
     if (!image) continue;
     posters.push({ id: item.id, image });
   }
   if (posters.length === 0) {
-    throw new Error('Loading wall manifest had no signed thumbnails.');
+    throw new Error('Loading wall round had no signed thumbnails.');
   }
-  return shuffleLoadingWallItems(posters);
+  return posters;
 }

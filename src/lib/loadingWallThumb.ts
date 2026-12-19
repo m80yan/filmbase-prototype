@@ -89,6 +89,43 @@ export function parseLoadingWallManifest(raw: unknown): LoadingWallManifest | nu
   };
 }
 
+/** 可见行之外再预取的行数，对应「至多下一批」。 */
+export const LOADING_WALL_PREFETCH_ROWS = 1;
+
+/**
+ * 按当前墙面几何计算本轮要请求的独立格子数：可见行 + 至多一行预取。
+ *
+ * @param columnCount 列数
+ * @param posterHeight 海报高度
+ * @param rowGap 行距
+ * @param columnTopOffsets 各列顶部错落
+ * @param viewportHeightPx 墙面可视高度
+ */
+export function countLoadingWallThumbSlots(
+  columnCount: number,
+  posterHeight: number,
+  rowGap: number,
+  columnTopOffsets: readonly number[],
+  viewportHeightPx: number,
+): number {
+  if (columnCount <= 0 || posterHeight <= 0 || viewportHeightPx <= 0) return 0;
+  const rowStride = posterHeight + Math.max(0, rowGap);
+  const maxStagger = columnTopOffsets.reduce((max, offset) => Math.max(max, offset), 0);
+  const visibleRows = Math.max(1, Math.ceil((viewportHeightPx + maxStagger) / rowStride) + 1);
+  return columnCount * (visibleRows + LOADING_WALL_PREFETCH_ROWS);
+}
+
+/**
+ * 从已打乱的 99 部随机池取出本轮墙面格子。池仍覆盖全库，只请求抽中的格子。
+ *
+ * @param pool 已打乱的清单
+ * @param slotCount 本轮格子数
+ */
+export function selectLoadingWallRoundItems<T>(pool: readonly T[], slotCount: number): T[] {
+  if (slotCount <= 0 || pool.length === 0) return [];
+  return pool.slice(0, Math.min(slotCount, pool.length));
+}
+
 /**
  * 打乱 loading 随机池。每次进入加载态重新抽。
  *

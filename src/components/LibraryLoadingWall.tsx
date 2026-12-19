@@ -258,7 +258,7 @@ export function LibraryLoadingWall({
                       width={layout.posterWidth}
                       height={layout.posterHeight}
                       glowEnabled={glowEnabled}
-                      loading={itemIndex < 6 ? 'eager' : 'lazy'}
+                      loading="eager"
                       onImageLoad={syncTrackTransforms}
                     />
                   ))}

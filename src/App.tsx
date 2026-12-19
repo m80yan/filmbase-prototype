@@ -49,7 +49,16 @@ import {
   loadingWallPostersShuffleKey,
   selectLoadingWallPosters,
 } from './lib/libraryLoadingWallPosters';
-import { loadLoadingWallThumbPosters } from './lib/loadingWallManifestClient';
+import {
+  loadLoadingWallManifestPool,
+  signLoadingWallThumbPosters,
+} from './lib/loadingWallManifestClient';
+import {
+  countLoadingWallThumbSlots,
+  selectLoadingWallRoundItems,
+  type LoadingWallManifestItem,
+} from './lib/loadingWallThumb';
+import { computeLoadingWallLayout } from './lib/libraryLoadingWallLayout';
 import { syncLoadingWallThumbForMovie } from './lib/syncLoadingWallThumb';
 import { SidebarSectionLabelShimmer } from './components/SidebarSectionLabelShimmer';
 import { FlipboardCounter } from './components/FlipboardCounter';
@@ -2236,9 +2245,11 @@ export default function App() {
   /** 与 Grid probe 同源的内容区宽度（px）；loading 期间随 ResizeObserver 更新。 */
   const [libraryGridContentWidthPx, setLibraryGridContentWidthPx] = useState(0);
   const [libraryGridTrackMarginLeftPx, setLibraryGridTrackMarginLeftPx] = useState(0);
+  const [loadingWallHostHeightPx, setLoadingWallHostHeightPx] = useState(0);
   const [loadingWallPosters, setLoadingWallPosters] = useState<LibraryLoadingWallPoster[]>([]);
   const loadingWallShuffleKeyRef = useRef<string | null>(null);
-  const [loadingWallManifestPosters, setLoadingWallManifestPosters] = useState<LibraryLoadingWallPoster[] | null>(null);
+  const loadingWallRoundSignStartedRef = useRef(false);
+  const [loadingWallManifestPool, setLoadingWallManifestPool] = useState<LoadingWallManifestItem[] | null>(null);
   const [loadingWallManifestFailed, setLoadingWallManifestFailed] = useState(false);
   /** 本次 loading 冻住的 All Films 计数；片库到达前的 seed / 缓存数。 */
   const loadingSidebarAllFilmsCountRef = useRef<SidebarAllFilmsCountState | null>(null);
@@ -2854,14 +2865,14 @@ export default function App() {
       setPosterSignEpoch((epoch) => epoch + 1);
       flushPosterSignsRef.current();
 
-      void loadLoadingWallThumbPosters(supabase)
-        .then((posters) => {
+      void loadLoadingWallManifestPool(supabase)
+        .then((pool) => {
           setLoadingWallManifestFailed(false);
-          setLoadingWallManifestPosters(posters);
+          setLoadingWallManifestPool(pool);
         })
         .catch((error) => {
           console.warn('Loading wall manifest unavailable; falling back to posterUrl.', error);
-          setLoadingWallManifestPosters(null);
+          setLoadingWallManifestPool(null);
           setLoadingWallManifestFailed(true);
         });
 
@@ -5286,6 +5297,7 @@ export default function App() {
       if (metrics.trackWidthPx > 0) {
         setLibraryGridContentWidthPx(metrics.trackWidthPx);
         setLibraryGridTrackMarginLeftPx(metrics.trackMarginLeftPx);
+        setLoadingWallHostHeightPx(host.clientHeight);
         syncPosterSizeLevelsFromGridWidth(metrics.trackWidthPx);
       }
     });
@@ -5306,21 +5318,60 @@ export default function App() {
   useEffect(() => {
     if (isMoviesHydrated) {
       loadingWallShuffleKeyRef.current = null;
+      loadingWallRoundSignStartedRef.current = false;
       setLoadingWallPosters([]);
       return;
     }
     if (loadingWallShuffleKeyRef.current != null) return;
-    if (loadingWallManifestPosters && loadingWallManifestPosters.length > 0) {
-      loadingWallShuffleKeyRef.current = `manifest:${loadingWallManifestPosters.map((poster) => poster.id).join('|')}`;
-      setLoadingWallPosters(loadingWallManifestPosters);
+    if (loadingWallManifestFailed) {
+      const posters = selectLoadingWallPosters(false, movies);
+      if (!posters) return;
+      loadingWallShuffleKeyRef.current = loadingWallPostersShuffleKey(movies);
+      setLoadingWallPosters(posters);
       return;
     }
-    if (!loadingWallManifestFailed) return;
-    const posters = selectLoadingWallPosters(false, movies);
-    if (!posters) return;
-    loadingWallShuffleKeyRef.current = loadingWallPostersShuffleKey(movies);
-    setLoadingWallPosters(posters);
-  }, [isMoviesHydrated, movies, loadingWallManifestPosters, loadingWallManifestFailed]);
+    if (
+      !loadingWallManifestPool ||
+      loadingWallManifestPool.length === 0 ||
+      libraryGridContentWidthPx <= 0 ||
+      loadingWallHostHeightPx <= 0 ||
+      loadingWallRoundSignStartedRef.current
+    ) {
+      return;
+    }
+    const supabase = supabaseRef.current;
+    if (!supabase) return;
+    const layout = computeLoadingWallLayout(libraryGridContentWidthPx, posterSize);
+    const slotCount = countLoadingWallThumbSlots(
+      layout.columnCount,
+      layout.posterHeight,
+      layout.rowGap,
+      layout.columnTopOffsets,
+      loadingWallHostHeightPx,
+    );
+    const roundItems = selectLoadingWallRoundItems(loadingWallManifestPool, slotCount);
+    if (roundItems.length === 0) return;
+    loadingWallRoundSignStartedRef.current = true;
+    void signLoadingWallThumbPosters(supabase, roundItems)
+      .then((posters) => {
+        if (loadingWallShuffleKeyRef.current != null) return;
+        loadingWallShuffleKeyRef.current = `manifest:${posters.map((poster) => poster.id).join('|')}`;
+        setLoadingWallPosters(posters);
+      })
+      .catch((error) => {
+        console.warn('Loading wall thumbnail signing failed; falling back to posterUrl.', error);
+        loadingWallRoundSignStartedRef.current = false;
+        setLoadingWallManifestFailed(true);
+      });
+  }, [
+    isMoviesHydrated,
+    movies,
+    loadingWallManifestPool,
+    loadingWallManifestFailed,
+    libraryGridContentWidthPx,
+    loadingWallHostHeightPx,
+    posterSize,
+  ]);
 
   const posterPreviewLayout = useMemo(() => {
     if (!isPosterPreviewOpen || !previewNaturalSize) return null;
